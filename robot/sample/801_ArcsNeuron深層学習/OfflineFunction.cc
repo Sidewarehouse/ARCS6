@@ -24,15 +24,17 @@
 // 追加のARCSライブラリをここに記述
 #include "ArcsMatrix.hh"
 #include "ArcsNeuron.hh"
+#include "ArcsNeuron2.hh"
 #include "CsvManipulator.hh"
 
 using namespace ARCS;
 using namespace ArcsMatrix;
 using namespace ArcsNeuron;
+using namespace ArcsNeuron2;
 
 // プロトタイプ宣言
-void AutoDiffTestCode1(void);	//!< 自動微分テストコード1
-void AutoDiffTestCode2(void);	//!< 自動微分テストコード2
+//void AutoDiffTestCode1(void);	//!< 自動微分テストコード1
+//void AutoDiffTestCode2(void);	//!< 自動微分テストコード2
 
 // グローバルな new をオーバーロードして、動的メモリ確保が行われたら警告（デバッグ用）
 void* operator new(std::size_t size) {
@@ -45,11 +47,12 @@ void* operator new(std::size_t size) {
 int main(void){
 	printf("ARCS OFFLINE CALCULATION MODE\n");
 	
-	AutoDiffTestCode1();	// 自動微分テストコード1
+	//AutoDiffTestCode1();	// 自動微分テストコード1
 	//AutoDiffTestCode2();	// 自動微分テストコード2
 
 	return EXIT_SUCCESS;	// 正常終了
 }
+
 
 //! @brief 自動微分テストコード1
 void AutoDiffTestCode1(void){
