@@ -29,9 +29,9 @@ Aint =
 [ -5  7 ]
 
 Mem addr of matrix:
-[ 0x7ffc89004cf8 0x7ffc89004d10 0x7ffc89004d28 ]
-[ 0x7ffc89004d00 0x7ffc89004d18 0x7ffc89004d30 ]
-[ 0x7ffc89004d08 0x7ffc89004d20 0x7ffc89004d38 ]
+[ 0x7fff718b8cf8 0x7fff718b8d10 0x7fff718b8d28 ]
+[ 0x7fff718b8d00 0x7fff718b8d18 0x7fff718b8d30 ]
+[ 0x7fff718b8d08 0x7fff718b8d20 0x7fff718b8d38 ]
 
 H = 3, W = 3
 
@@ -3048,6 +3048,11 @@ vcoef1x =
 vpol2 = 
 [    2 +   1i ]
 [    3 +   2i ]
+
+vcoef2 = 
+[    1 +   0i ]
+[   -5 -   3i ]
+[    4 +   7i ]
 
 vpol3 = 
 [  11.6219 +   0i ]

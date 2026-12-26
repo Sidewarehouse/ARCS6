@@ -26,6 +26,7 @@
 
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <cmath>
 #include <cassert>
 #include <array>
@@ -5822,10 +5823,13 @@ namespace ArcsMatrix {
 	//!	@param	u	根(極)の値が羅列された入力縦ベクトル
 	//! @param	Tol	許容誤差(デフォルト値 1e-10)
 	//! @return	多項式(M次方程式)の係数が羅列された出力縦ベクトル
-	template<typename TY = double, size_t M, size_t N, typename T = double>
-	constexpr ArcsMat<M+1,1,TY> polycoeff(const ArcsMat<M,N,T>& u, const T Tol = 1e-10){
-		ArcsMat<M+1,1,TY> y;
-		ArcsMat<M,N,T>::template polycoeff<M+1,1,TY>(u, y, Tol);
+	//! @tparam TY 出力要素型（省略時は複素入力なら入力と同じ型、実数入力ならdouble）
+	template<typename TY = void, size_t M, size_t N, typename T = double>
+	constexpr auto polycoeff(const ArcsMat<M,N,T>& u, const T Tol = 1e-10){
+		using DefaultType = std::conditional_t<ArcsMatrix::IsComplex<T>, T, double>;
+		using CoeffType = std::conditional_t<std::is_void_v<TY>, DefaultType, TY>;
+		ArcsMat<M+1,1,CoeffType> y;
+		ArcsMat<M,N,T>::polycoeff(u, y, Tol);
 		return y;
 	}
 

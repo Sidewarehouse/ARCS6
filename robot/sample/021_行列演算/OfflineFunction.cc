@@ -1,6 +1,6 @@
 //! @file OfflineFunction.cc
 //! @brief ARCS6 オフライン計算用メインコード
-//! @date 2026/12/17
+//! @date 2026/12/27
 //! @author Yokokura, Yuki
 //!
 //! @par オフライン計算用のメインコード
@@ -1758,9 +1758,8 @@ void ArcsMatTest(void){
 	disp(vcoef1x);
 	const ArcsMat<2,1,std::complex<double>> vpol2 = {2.0 + 1.0i, 3.0 + 2.0i};	// 適当に決めた複素極
 	disp(vpol2);
-	// 下記は ArcsMatrix.hh: 3972行 で Assertion Failed が発生する。
-	//auto vcoef2 = polycoeff(vpol2);	// 複素極から多項式の係数を計算
-	//disp(vcoef2);
+	auto vcoef2 = polycoeff(vpol2);	// 複素極から多項式の係数を計算
+	disp(vcoef2);
 	const ArcsMat<3,1,std::complex<double>> vpol3 = {11.6219 + 0.0i, -0.3110 + 2.6704i, -0.3110 - 2.6704i};
 	disp(vpol3);
 	ArcsMat<4,1> vcoef3;
