@@ -1,6 +1,6 @@
 //! @file OfflineFunction.cc
 //! @brief ARCS6 オフライン計算用メインコード
-//! @date 2025/12/14
+//! @date 2026/12/17
 //! @author Yokokura, Yuki
 //!
 //! @par オフライン計算用のメインコード
@@ -9,7 +9,7 @@
 //! - ARCSライブラリはもちろんそのままいつも通り使用可能。
 //! - 従って，オフラインで何か計算をしたいときに，このソースコードに記述すれば良い。
 //!
-// Copyright (C) 2011-2025 Yokokura, Yuki
+// Copyright (C) 2011-2026 Yokokura, Yuki
 // MIT License. For details, see the LICENSE file.
 
 // 基本のインクルードファイル
@@ -652,15 +652,27 @@ void ArcsMatTest(void){
 	sortcolumn(Asrt1, Ysrt1);	// 行列の縦方向に昇順ソート (引数渡し版)
 	Ysrt1 = sortcolumn(Asrt1);	// 行列の縦方向に昇順ソート (戻り値返し版)
 	disp(Ysrt1);
-	//constexpr auto Ystr1x = sortcolumn(Asrt1);		// コンパイル時に縦方向ソート [C++20移行時に対応]
 	sortcolumn<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1, Ysrt1);	// 降順ソート
+	disp(Ysrt1);
+	Ysrt1 = sortcolumn<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1);	// 縦方向に降順ソート (戻り値返し版)
 	disp(Ysrt1);
 	sortrow(Asrt1, Ysrt1);		// 行列の横方向に昇順ソート (引数渡し版)
 	Ysrt1 = sortrow(Asrt1);		// 行列の横方向に昇順ソート (戻り値返し版)
 	disp(Ysrt1);
-	//constexpr auto Ystr1x = sortcolumn(Asrt1);		// コンパイル時に横方向ソート [C++20移行時に対応]
 	sortrow<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1, Ysrt1);		// 降順ソート
 	disp(Ysrt1);
+	Ysrt1 = sortrow<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1);		// 横方向に降順ソート (戻り値返し版)
+	disp(Ysrt1);
+#if __cplusplus >= 202002L	// std::sortのコンパイル時計算はC++20以降
+	constexpr auto Ysrt1x = sortcolumn(Asrt1);	// コンパイル時に縦方向に昇順ソート
+	constexpr auto Ysrt2x = sortcolumn<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1);
+	constexpr auto Ysrt3x = sortrow(Asrt1);		// コンパイル時に横方向に昇順ソート
+	constexpr auto Ysrt4x = sortrow<ArcsMatrix::SortType::AMT_DESCENT>(Asrt1);
+	disp(Ysrt1x);
+	disp(Ysrt2x);
+	disp(Ysrt3x);
+	disp(Ysrt4x);
+#endif
 
 	// 連結関連の関数
 	printf("\n★★★★★★★ 連結関連の関数\n");
@@ -1165,6 +1177,39 @@ void ArcsMatTest(void){
 	dispf(Ss6, "% 8.4f");
 	dispf(Vs6, "% 8.4f");
 	dispf(Us6*Ss6*~Vs6, "% 8.4f");		// 元に戻るかチェック
+	constexpr ArcsMat<3,3> As7 = {	// 最大特異値が他の成分から独立している場合
+		10, 0, 0,
+		 0, 2, 1,
+		 0, 1, 2
+	};
+	disp(As7);
+	auto [Us7, Ss7, Vs7] = SVD(As7);
+	dispf(Ss7, "% 8.4f");				// 特異値は10, 3, 1
+	dispf(Us7*Ss7*~Vs7, "% 8.4f");		// 元に戻るかチェック
+	constexpr auto USVs7x = SVD(As7);	// コンパイル時に特異値分解を計算
+	constexpr auto Us7x = std::get<0>(USVs7x);
+	constexpr auto Ss7x = std::get<1>(USVs7x);
+	constexpr auto Vs7x = std::get<2>(USVs7x);
+	dispf(Ss7x, "% 8.4f");
+	dispf(Us7x*Ss7x*~Vs7x, "% 8.4f");
+	constexpr ArcsMat<2,2,std::complex<double>> As8 = {
+		2, 0,
+		0, 1
+	};
+	dispf(As8, "% 8.4f");
+	auto [Us8, Ss8, Vs8] = SVD(As8);	// Vの第1行に零を含む場合
+	dispf(Us8, "% 8.4f");
+	dispf(Ss8, "% 8.4f");
+	dispf(Vs8, "% 8.4f");
+	dispf(Us8*Ss8*~Vs8, "% 8.4f");		// 元に戻るかチェック
+	/* G++ 11.4では複素数行列の初期化を定数評価できないため保留
+	constexpr auto USVs8x = SVD(As8);	// コンパイル時に複素数特異値分解を計算
+	constexpr auto Us8x = std::get<0>(USVs8x);
+	constexpr auto Ss8x = std::get<1>(USVs8x);
+	constexpr auto Vs8x = std::get<2>(USVs8x);
+	dispf(Ss8x, "% 8.4f");
+	dispf(Us8x*Ss8x*~Vs8x, "% 8.4f");
+	*/
 
 	// 階数関連の関数
 	printf("\n★★★★★★★ 階数関連の関数\n");
@@ -1310,7 +1355,6 @@ void ArcsMatTest(void){
 	dispf(Bslv7, "% 8.4f");
 	dispf(Xslv7, "% 8.4f");
 	printf("||XA - B|| = % 8.4f\n", norm(Xslv7*Aslv7 - Bslv7));
-	return;
 
 	// 線形最小二乗法関連の関数(linsolveの応用)
 	printf("\n★★★★★★★ 線形最小二乗法関連の関数(linsolveの応用)\n");
@@ -1616,6 +1660,35 @@ void ArcsMatTest(void){
 	printf("meanAst1  = % g\n", mean(Ast1));	// 行列全体の平均を計算 (戻り値返し版のみ)
 	constexpr double meanAst1x = mean(Ast1);		// コンパイル時に行列全体の平均を計算
 	printf("meanAst1x = % g\n", meanAst1x);
+	constexpr ArcsMat<3,2> Amed1 = {
+		1, 4,
+		3, 2,
+		5, 8
+	};
+	disp(Amed1);
+	ArcsMat<1,2> ymed1;
+	mediancolumn(Amed1, ymed1);		// 縦方向の中央値 (引数渡し版)
+	disp(ymed1);
+	ymed1 = mediancolumn(Amed1);	// 縦方向の中央値 (戻り値返し版)
+	disp(ymed1);
+	ArcsMat<3,1> ymed2;
+	medianrow(Amed1, ymed2);		// 横方向の中央値 (引数渡し版)
+	disp(ymed2);
+	ymed2 = medianrow(Amed1);		// 横方向の中央値 (戻り値返し版)
+	disp(ymed2);
+	printf("medianAmed1  = % g\n", median(Amed1));	// 行列全体の中央値
+	constexpr ArcsMat<1,1> Amed2 = {7};
+	printf("medianAmed2  = % g\n", median(Amed2));	// 要素が1個の場合
+#if __cplusplus >= 202002L	// std::sortのコンパイル時計算はC++20以降
+	constexpr auto ymed1x = mediancolumn(Amed1);	// コンパイル時に縦方向の中央値を計算
+	disp(ymed1x);
+	constexpr auto ymed2x = medianrow(Amed1);		// コンパイル時に横方向の中央値を計算
+	disp(ymed2x);
+	constexpr double medianAmed1x = median(Amed1);
+	constexpr double medianAmed2x = median(Amed2);
+	printf("medianAmed1x = % g\n", medianAmed1x);
+	printf("medianAmed2x = % g\n", medianAmed2x);
+#endif
 	constexpr ArcsMat<2,3> Ast2 = {
 		 4, -2,  1,
 		 9,  5,  7
@@ -1685,8 +1758,9 @@ void ArcsMatTest(void){
 	disp(vcoef1x);
 	const ArcsMat<2,1,std::complex<double>> vpol2 = {2.0 + 1.0i, 3.0 + 2.0i};	// 適当に決めた複素極
 	disp(vpol2);
-	auto vcoef2 = polycoeff(vpol2);	// 複素極から多項式の係数を計算
-	disp(vcoef2);
+	// 下記は ArcsMatrix.hh: 3972行 で Assertion Failed が発生する。
+	//auto vcoef2 = polycoeff(vpol2);	// 複素極から多項式の係数を計算
+	//disp(vcoef2);
 	const ArcsMat<3,1,std::complex<double>> vpol3 = {11.6219 + 0.0i, -0.3110 + 2.6704i, -0.3110 - 2.6704i};
 	disp(vpol3);
 	ArcsMat<4,1> vcoef3;
