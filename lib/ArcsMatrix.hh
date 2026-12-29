@@ -8,7 +8,7 @@
 //! ・ArcsMatのヒープ領域版
 //! ・ヒープ領域を使うためArcsMatに比べて低速
 //!
-//! @date 2026/01/02
+//! @date 2026/12/27
 //! @author Yokokura, Yuki
 //
 // Copyright (C) 2011-2026 Yokokura, Yuki
@@ -26,6 +26,7 @@
 
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <cmath>
 #include <cassert>
 #include <array>
@@ -1710,7 +1711,7 @@ class ArcsMat {
 		template<ArcsMatrix::SortType ST = ArcsMatrix::SortType::AMT_ASCENT>
 		static constexpr ArcsMat<M,N,T> sortcolumn(const ArcsMat<M,N,T>& U){
 			ArcsMat<M,N,T> Y;
-			ArcsMat<M,N,T>::sortcolumn(U, Y);
+			ArcsMat<M,N,T>::template sortcolumn<ST>(U, Y);
 			return Y;
 		}
 
@@ -2746,7 +2747,6 @@ class ArcsMat {
 			U = ArcsMat<M,M,T>::eye();
 			V = ArcsMat<N,N,T>::eye();
 			S = A;
-			T E = 0, F = 0;
 			
 			// ループ打ち切り最大回数に達するまでループ
 			for(size_t i = 0; i < LoopMax; ++i){
@@ -2764,10 +2764,18 @@ class ArcsMat {
 				}
 				U = U*Qm;
 				V = V*Qn;
-				E = ArcsMat<N,M,T>::template norm<ArcsMatrix::NormType::AMT_LINF>( ArcsMat<N,M,T>::gettriup(Snm) );
-				F = ArcsMat<std::min(M,N),1,T>::template norm<ArcsMatrix::NormType::AMT_LINF>( ArcsMat<N,M,T>::getdiag(Snm)  );
-				if(std::abs(E - F) < ArcsMatrix::EPSILON) break;		// 誤差がイプシロンを下回ったらループ打ち切り
-				//printf("%zu: %f\n", i, std::abs(E - F));	// 誤差確認用コード
+				
+				// 最大特異値と独立な部分行列も含めて収束を判定
+				bool converged = true;
+				for(size_t n = 1; n <= N && converged; ++n){
+					for(size_t m = 1; m <= M; ++m){
+						if(m != n && std::abs(S(m,n)) >= ArcsMatrix::EPSILON){
+							converged = false;
+							break;
+						}
+					}
+				}
+				if(converged) break;
 			}
 			
 			// 符号修正
@@ -2781,8 +2789,9 @@ class ArcsMat {
 			// Aが正方で且つ複素数の場合には、MATLABに準拠させるための等価変換を実行
 			if constexpr((M == N) && ArcsMatrix::IsComplex<T>){
 				const auto l  = ArcsMat<1,NV,T>::ones();	// [C++20移行時にconstexprに改修]
-				const ArcsMat<1,NV,TV> d = l % ArcsMat<1,NV,TV>::sign( ArcsMat<MV,NV,TV>::getrow(V, 1) );	// V行列の一番上の横ベクトルの符号の逆数を計算
+				ArcsMat<1,NV,TV> d = l;	// V行列の一番上の横ベクトルの符号の逆数を計算
 				for(size_t i = 1; i <= NV; ++i){
+					if(std::abs(V(1,i)) >= ArcsMatrix::EPSILON) d(1,i) = std::conj(ArcsMatrix::sgn(V(1,i)));
 					ArcsMat<MU,NU,TU>::setcolumn(U, d(1,i)*ArcsMat<MU,NU,TU>::getcolumn(U, i), i);	// U行列の等価変換
 					ArcsMat<MV,NV,TV>::setcolumn(V, d(1,i)*ArcsMat<MV,NV,TV>::getcolumn(V, i), i);	// V行列の等価変換
 				}
@@ -3704,12 +3713,13 @@ class ArcsMat {
 			static_assert(ArcsMatrix::IsApplicable<TY>, "ArcsMat: Type Error");	// 対応可能型チェック
 			ArcsMat<M,N,T> Usrt;
 			ArcsMat<M,N,T>::sortcolumn(U, Usrt);		// 縦方向にソート
-			if constexpr((M % 2) == 1){
-				// 奇数行のとき
-				ArcsMat<M,N,T>::getrow(Usrt, y, M/2);	// 中央値の行を抽出 
-			}else{
-				// 偶数行のとき
-				ArcsMat<M,N,T>::getrow(Usrt, y, M/2);	// 中央値の行を抽出
+			for(size_t n = 1; n <= N; ++n){
+				if constexpr(M % 2 == 1){
+					y(1,n) = Usrt(M/2 + 1,n);
+				}else{
+					const long double lo = Usrt(M/2,n), hi = Usrt(M/2 + 1,n);
+					y(1,n) = static_cast<TY>((lo + hi)/2);
+				}
 			}
 		}
 
@@ -3733,7 +3743,9 @@ class ArcsMat {
 			static_assert(NY == 1, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<T>,  "ArcsMat: Type Error");	// 対応可能型チェック
 			static_assert(ArcsMatrix::IsApplicable<TY>, "ArcsMat: Type Error");	// 対応可能型チェック
-
+			ArcsMat<1,M,TY> med;
+			ArcsMat<N,M,T>::mediancolumn(ArcsMat<M,N,T>::tp(U), med);
+			ArcsMat<1,M,TY>::tp(med, y);
 		}
 
 		//! @brief 行列全体の中央値を計算する関数 (戻り値返し版のみ)
@@ -3741,7 +3753,7 @@ class ArcsMat {
 		//! @return	中央値(スカラー)
 		static constexpr T median(const ArcsMat<M,N,T>& U){
 			static_assert(ArcsMatrix::IsApplicable<T>,  "ArcsMat: Type Error");	// 対応可能型チェック
-
+			return ArcsMat<M*N,1,T>::mediancolumn(ArcsMat<M,N,T>::vec(U))[1];
 		}
 		
 		//! @brief 横方向の中央値を計算する関数 行列入力-横ベクトル出力版 (戻り値返し版)
@@ -4599,7 +4611,7 @@ namespace ArcsMatrix {
 	//! @return	出力行列
 	template<ArcsMatrix::SortType ST = ArcsMatrix::SortType::AMT_ASCENT, size_t M, size_t N, typename T = double>
 	constexpr ArcsMat<M,N,T> sortcolumn(const ArcsMat<M,N,T>& U){
-		return ArcsMat<M,N,T>::sortcolumn(U);
+		return ArcsMat<M,N,T>::template sortcolumn<ST>(U);
 	}
 
 	//! @brief 行列を横方向にソートする関数 (引数渡し版)
@@ -4619,7 +4631,7 @@ namespace ArcsMatrix {
 	//! @return	出力行列
 	template<ArcsMatrix::SortType ST = ArcsMatrix::SortType::AMT_ASCENT, size_t M, size_t N, typename T = double>
 	constexpr ArcsMat<M,N,T> sortrow(const ArcsMat<M,N,T>& U){
-		return ArcsMat<M,N,T>::sortrow(U);
+		return ArcsMat<M,N,T>::template sortrow<ST>(U);
 	}
 
 	//! @brief 行列を縦に連結する関数(引数渡し版)
@@ -5811,10 +5823,13 @@ namespace ArcsMatrix {
 	//!	@param	u	根(極)の値が羅列された入力縦ベクトル
 	//! @param	Tol	許容誤差(デフォルト値 1e-10)
 	//! @return	多項式(M次方程式)の係数が羅列された出力縦ベクトル
-	template<typename TY = double, size_t M, size_t N, typename T = double>
-	constexpr ArcsMat<M+1,1,TY> polycoeff(const ArcsMat<M,N,T>& u, const T Tol = 1e-10){
-		ArcsMat<M+1,1,TY> y;
-		ArcsMat<M,N,T>::template polycoeff<M+1,1,TY>(u, y, Tol);
+	//! @tparam TY 出力要素型（省略時は複素入力なら入力と同じ型、実数入力ならdouble）
+	template<typename TY = void, size_t M, size_t N, typename T = double>
+	constexpr auto polycoeff(const ArcsMat<M,N,T>& u, const T Tol = 1e-10){
+		using DefaultType = std::conditional_t<ArcsMatrix::IsComplex<T>, T, double>;
+		using CoeffType = std::conditional_t<std::is_void_v<TY>, DefaultType, TY>;
+		ArcsMat<M+1,1,CoeffType> y;
+		ArcsMat<M,N,T>::polycoeff(u, y, Tol);
 		return y;
 	}
 
