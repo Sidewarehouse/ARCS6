@@ -1,5 +1,5 @@
-% ARCS-Controlのテスト用スクリプト
-% Yokokura, Yuki 2024/07/23
+% ArcsControlのテスト用スクリプト
+% Yokokura, Yuki 2026/12/30
 clc;
 clear;
 format short;
@@ -93,7 +93,7 @@ bd = sys3d.b
 
 fprintf('\n');
 disp '◆ 離散系状態空間モデル'
-load('../040_制御理論/ArcsControlTest.mat');
+load('../031_制御器実装/ArcsControlTest.mat');
 A = [-0.2516 -0.1684;2.784 0.3549];
 B = [0;3];
 C = [0 1];

@@ -1,12 +1,12 @@
 //! @file ArcsControl.hh
-//! @brief ArcsControl-制御理論ヘッダ
+//! @brief ArcsControl: 制御器実装クラス
 //!
 //! 制御理論に関係する様々なアルゴリズムを詰め合わせたヘッダ
 //!
-//! @date 2025/10/11
+//! @date 2026/12/29
 //! @author Yokokura, Yuki
 //
-// Copyright (C) 2011-2025 Yokokura, Yuki
+// Copyright (C) 2011-2026 Yokokura, Yuki
 // MIT License. For details, see the LICENSE file.
 
 #ifndef ARCSCONTROL
@@ -322,6 +322,7 @@ namespace ArcsControl {
 	}
 
 	//! @brief 状態空間モデルを平衡化する関数 (引数渡し版, 変換行列も渡す版)
+	//! @return 平衡化に成功すればtrue。非最小実現または特異値が小さい場合は元の系と単位変換を返しfalse。
 	//! @tparam		M,MH	A行列の高さ
 	//! @tparam		N,NH	A行列の幅
 	//! @tparam		MB,MBH	B行列の高さ
@@ -344,7 +345,7 @@ namespace ArcsControl {
 		size_t MH, size_t NH, typename TH = double, size_t MBH, size_t NBH, typename TBH = double, size_t MCH, size_t NCH, typename TCH = double,
 		size_t MTL, size_t NTL, typename TTL = double, size_t MTR, size_t NTR, typename TTR = double
 	>
-	static constexpr void BalanceReal(
+	static constexpr bool BalanceReal(
 		const ArcsMat<M,N,T>& A, const ArcsMat<MB,NB,TB>& B, const ArcsMat<MC,NC,TC>& C,
 		ArcsMat<MH,NH,TH>& Ah, ArcsMat<MBH,NBH,TBH>& Bh, ArcsMat<MCH,NCH,TCH>& Ch,
 		ArcsMat<MTL,NTL,TTL>& Tl, ArcsMat<MTR,NTR,TTR>& Tr
@@ -366,16 +367,38 @@ namespace ArcsControl {
 		// 参考文献： ALAN J. LAUB, MICHAEL T. HEATH, CHRIS C. PAIGE, AND RO3ERT C. WARD,
 		//           "Computation of System Balancing Transformations 115 - and Other Applications of Simultaneous Diagonalization Algorithms,"
 		//           IEEE Trans. Autom. Cont. vol. AC-32, no.2, Feb. 1987.
+		// 非最小実現ではグラミアンが正定値にならないため、元の座標系を維持する。
+		auto useOriginal = [&](){
+			Ah = A;
+			Bh = B;
+			Ch = C;
+			Tl = ArcsMat<M,N,T>::eye();
+			Tr = ArcsMat<M,N,T>::eye();
+			return false;
+		};
+		if(rank(CtrbMat(A, B)) != M || rank(ObsvMat(A, C)) != M) return useOriginal();
+
 		// 1. グラミアンの計算
 		const auto Wc = GramianCtrb(A, B);	// 可制御グラミアン
 		const auto Wo = GramianObsv(A, C);	// 可観測グラミアン
 
 		// 2. 1をコレスキー分解
-		const auto Lc = ~Cholesky(Wc);		// 論文では下三角としているので、転置しておく
-		const auto Lo = ~Cholesky(Wo);		// 論文では下三角としているので、転置しておく
+		const auto Lc = ~Cholesky((Wc + ~Wc)*0.5);		// 論文では下三角としているので、転置しておく
+		const auto Lo = ~Cholesky((Wo + ~Wo)*0.5);		// また、数値計算の丸め誤差によって非対称となるので明示的対称化しておく
 
 		// 3. 2を特異値分解する
 		const auto [U, S, V] = SVD(~Lo*Lc);
+
+		// ハンケル特異値が数値的にゼロなら逆平方根を計算しない。
+		T largest = 0;
+		T smallest = std::numeric_limits<T>::max();
+		for(size_t i = 1; i <= M; ++i){
+			const T sigma = S(i,i);
+			if(!std::isfinite(sigma) || sigma <= 0) return useOriginal();
+			largest = std::max(largest, sigma);
+			smallest = std::min(smallest, sigma);
+		}
+		if(smallest <= largest*(M*std::numeric_limits<T>::epsilon())) return useOriginal();
 
 		// 4. 3から変換行列を計算する
 		const auto l = ArcsMat<M,1,T>::ones();
@@ -398,9 +421,11 @@ namespace ArcsControl {
 		Ah = Tl*A*Tr;
 		Bh = Tl*B;
 		Ch = C*Tr;
+		return true;
 	}
 
 	//! @brief 状態空間モデルを平衡化する関数 (引数渡し版, 変換行列省略版)
+	//! @return 平衡化に失敗した場合は元の系を返しfalse。
 	//! @tparam		M,MH	A行列の高さ
 	//! @tparam		N,NH	A行列の幅
 	//! @tparam		MB,MBH	B行列の高さ
@@ -418,13 +443,13 @@ namespace ArcsControl {
 		size_t M, size_t N, typename T = double, size_t MB, size_t NB, typename TB = double, size_t MC, size_t NC, typename TC = double,
 		size_t MH, size_t NH, typename TH = double, size_t MBH, size_t NBH, typename TBH = double, size_t MCH, size_t NCH, typename TCH = double
 	>
-	static constexpr void BalanceReal(
+	static constexpr bool BalanceReal(
 		const ArcsMat<M,N,T>& A, const ArcsMat<MB,NB,TB>& B, const ArcsMat<MC,NC,TC>& C,
 		ArcsMat<MH,NH,TH>& Ah, ArcsMat<MBH,NBH,TBH>& Bh, ArcsMat<MCH,NCH,TCH>& Ch
 	){
 		ArcsMat<M,N,T> Tl;
 		ArcsMat<M,N,T> Tr;
-		BalanceReal(A, B, C, Ah, Bh, Ch, Tl, Tr);
+		return BalanceReal(A, B, C, Ah, Bh, Ch, Tl, Tr);
 	}
 
 	//! @brief 状態空間モデルを平衡化する関数 (タプル返し版)
@@ -628,7 +653,7 @@ namespace ArcsControl {
 			// 可観測正準形式(≠可観測コンパニオン形式)の場合
 			// 特性方程式の多項式係数を求める
 			const ArcsMat<M,1,std::complex<T>> q = eig(A);	// 極を計算
-			ArcsMat<M+1,1,T> a = polycoeff(q);				// 特性方程式の係数を計算
+			ArcsMat<M+1,1,T> a; decltype(q)::polycoeff(q, a, 1e-10);				// 特性方程式の係数を計算
 			a.FlipVertical();								// 逆順にする
 
 			// 可観測正準形式に変換
@@ -736,11 +761,11 @@ namespace ArcsControl {
 
 		// 1. プラントの特性方程式の多項式係数を求める
 		const ArcsMat<M,1,std::complex<T>> q = eig(Ap);	// 極を計算
-		ArcsMat<M+1,1,T> a = polycoeff(q);		// 現実の特性方程式の係数を計算
+		ArcsMat<M+1,1,T> a; decltype(q)::polycoeff(q, a, 1e-10);		// 現実の特性方程式の係数を計算
 		a.FlipVertical();
 
 		// 2. 目標とする多項式係数を求める
-		ArcsMat<M+1,1,T> d = polycoeff(p);		// 理想の特性方程式の係数を計算
+		ArcsMat<M+1,1,T> d; ArcsMat<MP,NP,TP>::polycoeff(p, d, 1e-10);		// 理想の特性方程式の係数を計算
 		d.FlipVertical();
 
 		// 3. 理想の係数と現実の係数との差から可観測正準形式上でのオブザーバゲインを計算
@@ -753,8 +778,29 @@ namespace ArcsControl {
 		k = linsolve(P, kt);	// k = inv(P)*kt ▶ P*k = kt ▶ A*x = b の線形方程式に帰着させて解く
 		
 		// 6. 検算
-		ArcsMat<M,1,std::complex<T>> pck = eig(Ap - k*Cp);
-		for(size_t i = 1; i <= M; ++i) arcs_assert(std::abs(pck[i] - p[i]) < std::abs(p[i])*Tol);	// 許容値の範囲内かチェック
+		[[maybe_unused]] ArcsMat<M,1,std::complex<T>> pck = eig(Ap - k*Cp);
+		// 固有値の順序は不定。許容範囲が重なる場合は既存の対応も組み替える。
+		[[maybe_unused]] auto polesMatch = [&](){
+			constexpr T absTol = 1e-10;
+			std::array<size_t,M> owner{};
+			auto assign = [&](auto&& self, size_t i, std::array<bool,M>& visited) -> bool {
+				for(size_t j = 0; j < M; ++j){
+					if(visited[j] || !(std::abs(pck[j+1] - p[i]) <= absTol + std::abs(p[i])*Tol)) continue;
+					visited[j] = true;
+					if(owner[j] == 0 || self(self, owner[j], visited)){
+						owner[j] = i;
+						return true;
+					}
+				}
+				return false;
+			};
+			for(size_t i = 1; i <= M; ++i){
+				std::array<bool,M> visited{};
+				if(!assign(assign, i, visited)) return false;
+			}
+			return true;
+		};
+		arcs_assert(polesMatch());
 	}
 
 	//! @brief 極配置法により状態オブザーバゲインを求める関数 (戻り値渡し版)
@@ -1212,6 +1258,7 @@ class DiscStateSpace {
 			A = Ad;
 			B = Bd;
 			C = Cd;
+			D = ArcsMat<O,I,T>::zeros();
 		}
 
 		//! @brief 離散系状態空間モデルのA,B,C,D行列を設定する関数
@@ -1911,8 +1958,8 @@ class StateSpace {
 		//!< 連続系状態空間モデルを離散系へ変換する関数
 		void ConvToDiscSystem(void){
 			// 連続系システムを平衡実現
-			if(IsStable(A) == true && HasDirectTerm == false){
-				// 安定系且つ直達項を持たないときのみ、平衡実現を実施
+			if(!HasDirectTerm && IsStable(A)){
+				// 可制御性・可観測性の判定と平衡化失敗時の処理はBalanceReal内で行う。
 				BalanceReal(A, B, C, Ah, Bh, Ch, Tl, Tr);
 			}else{
 				// 不安定系もしくは直達項を持てば、平衡実現をしないでそのまま

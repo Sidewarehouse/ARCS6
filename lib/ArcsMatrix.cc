@@ -1,9 +1,9 @@
 //! @file ArcsMatrix.hh
-//! @brief ARCS-Matrix 行列演算クラス
+//! @brief ArcsMatrix: 行列演算クラス
 //!
 //! 行列に関係する様々な演算を実行するクラス
 //!
-//! @date 2026/02/22
+//! @date 2026/12/29
 //! @author Yokokura, Yuki
 //
 // Copyright (C) 2011-2026 Yokokura, Yuki

@@ -1,0 +1,36 @@
+--- a/lib/ArcsControl.hh
++++ b/lib/ArcsControl.hh
+@@ -371,8 +371,8 @@
+ 		const auto Wo = GramianObsv(A, C);	// 可観測グラミアン
+ 
+ 		// 2. 1をコレスキー分解
+-		const auto Lc = ~Cholesky(Wc);		// 論文では下三角としているので、転置しておく
+-		const auto Lo = ~Cholesky(Wo);		// 論文では下三角としているので、転置しておく
++		const auto Lc = ~Cholesky((Wc + ~Wc)*0.5);		// 論文では下三角としているので、転置しておく
++		const auto Lo = ~Cholesky((Wo + ~Wo)*0.5);		// 論文では下三角としているので、転置しておく
+ 
+ 		// 3. 2を特異値分解する
+ 		const auto [U, S, V] = SVD(~Lo*Lc);
+@@ -628,7 +628,7 @@
+ 			// 可観測正準形式(≠可観測コンパニオン形式)の場合
+ 			// 特性方程式の多項式係数を求める
+ 			const ArcsMat<M,1,std::complex<T>> q = eig(A);	// 極を計算
+-			ArcsMat<M+1,1,T> a = polycoeff(q);				// 特性方程式の係数を計算
++			ArcsMat<M+1,1,T> a; decltype(q)::polycoeff(q, a, 1e-10);				// 特性方程式の係数を計算
+ 			a.FlipVertical();								// 逆順にする
+ 
+ 			// 可観測正準形式に変換
+@@ -736,11 +736,11 @@
+ 
+ 		// 1. プラントの特性方程式の多項式係数を求める
+ 		const ArcsMat<M,1,std::complex<T>> q = eig(Ap);	// 極を計算
+-		ArcsMat<M+1,1,T> a = polycoeff(q);		// 現実の特性方程式の係数を計算
++		ArcsMat<M+1,1,T> a; decltype(q)::polycoeff(q, a, 1e-10);		// 現実の特性方程式の係数を計算
+ 		a.FlipVertical();
+ 
+ 		// 2. 目標とする多項式係数を求める
+-		ArcsMat<M+1,1,T> d = polycoeff(p);		// 理想の特性方程式の係数を計算
++		ArcsMat<M+1,1,T> d; ArcsMat<MP,NP,TP>::polycoeff(p, d, 1e-10);		// 理想の特性方程式の係数を計算
+ 		d.FlipVertical();
+ 
+ 		// 3. 理想の係数と現実の係数との差から可観測正準形式上でのオブザーバゲインを計算

@@ -1,5 +1,5 @@
 //! @file ArcsMatrix.hh
-//! @brief ARCS-Matrix 行列演算クラス
+//! @brief ArcsMatrix: 行列演算クラス
 //!
 //! ArcsMat: 行列に関係する様々な演算を実行するクラス
 //! ・スタック領域なのでかなり高速の行列演算が可能

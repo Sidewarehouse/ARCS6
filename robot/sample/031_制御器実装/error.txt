@@ -1,0 +1,44 @@
+[root@side-eridanus:/expsrc/yoko/ARCS6/robot/sample/031_制御器実装]# make offline
+ARCS6-ofln: gcc -O2 -pipe -Wall -Weffc++ -std=c++17 -ftree-vectorize -march=native -fPIE -DARCS_IN -I. -I../equip -I../../../lib -I../../../sys -c OfflineFunction.cc
+In file included from OfflineFunction.cc:24:
+../../../lib/ArcsMatrix.hh: In function ‘int main()’:
+OfflineFunction.cc:114:60:   in ‘constexpr’ expansion of ‘ARCS::ArcsControl::BalanceReal(const ARCS::ArcsMat<M, N, T>&, const ARCS::ArcsMat<P, Q, R>&, const ARCS::ArcsMat<D, E, F>&) [with long unsigned int M = 3; long unsigned int N = 3; T = double; long unsigned int MB = 3; long unsigned int NB = 1; TB = double; long unsigned int MC = 1; long unsigned int NC = 3; TC = double](bp, cp)’
+../../../lib/ArcsControl.hh:446:14:   in ‘constexpr’ expansion of ‘ARCS::ArcsControl::BalanceReal<3, 3, double, 3, 1, double, 1, 3, double, 3, 3, double, 3, 1, double, 1, 3, double>((* & A), (* & B), (* & C), Ah, Bh, Ch)’
+../../../lib/ArcsControl.hh:427:14:   in ‘constexpr’ expansion of ‘ARCS::ArcsControl::BalanceReal<3, 3, double, 3, 1, double, 1, 3, double, 3, 3, double, 3, 1, double, 1, 3, double, 3, 3, double, 3, 3, double>((* & A), (* & B), (* & C), (* & Ah), (* & Bh), (* & Ch), Tl, Tr)’
+OfflineFunction.cc:114:60:   in ‘constexpr’ expansion of ‘ARCS::ArcsMat<M, N, T>::operator%(const ARCS::ArcsMat<P, Q, R>&) const [with long unsigned int P = 3; long unsigned int Q = 1; R = double; long unsigned int M = 3; long unsigned int N = 1; T = double](ARCS::ArcsMatrix::sqrt(const ARCS::ArcsMat<M, N, T>&) [with long unsigned int M = 3; long unsigned int N = 1; T = double]())’
+../../../lib/ArcsMatrix.hh:595:87: error: ‘(1.0e+0 / 0.0)’ is not a constant expression
+  595 |                                 for(size_t j = 1; j <= M; ++j) ret(j,i) = (*this)(j,i)/static_cast<T>( right(j,i) );
+      |                                                                           ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from OfflineFunction.cc:24:
+../../../lib/ArcsMatrix.hh: In instantiation of ‘constexpr ARCS::ArcsMat<M, N, T>::ArcsMat(ARCS::ArcsMat<P, Q, R>&&) [with long unsigned int P = 5; long unsigned int Q = 1; R = std::complex<double>; long unsigned int M = 5; long unsigned int N = 1; T = double]’:
+../../../lib/ArcsControl.hh:739:20:   required from ‘constexpr void ARCS::ArcsControl::ObserverPlace(const ARCS::ArcsMat<M, N, T>&, const ARCS::ArcsMat<P, Q, R>&, const ARCS::ArcsMat<D, E, F>&, const ARCS::ArcsMat<G, H, L>&, ARCS::ArcsMat<V, W, X>&, T) [with long unsigned int M = 4; long unsigned int N = 4; T = double; long unsigned int MB = 4; long unsigned int NB = 1; TB = double; long unsigned int MC = 1; long unsigned int NC = 4; TC = double; long unsigned int MP = 4; long unsigned int NP = 1; TP = std::complex<double>; long unsigned int MK = 4; long unsigned int NK = 1; TK = double]’
+../../../lib/ArcsControl.hh:793:16:   required from here
+../../../lib/ArcsMatrix.hh:283:76: error: no matching function for call to ‘std::array<std::array<double, 5>, 1>::array(std::array<std::array<std::complex<double>, 5>, 1>)’
+  283 |                         : Nindex(0), Mindex(0), Status(right.GetStatus()), Data(right.GetData())
+      |                                                                            ^~~~~~~~~~~~~~~~~~~~~
+In file included from OfflineFunction.cc:21:
+/usr/include/c++/11/array:95:12: note: candidate: ‘std::array<std::array<double, 5>, 1>::array()’
+   95 |     struct array
+      |            ^~~~~
+/usr/include/c++/11/array:95:12: note:   candidate expects 0 arguments, 1 provided
+/usr/include/c++/11/array:95:12: note: candidate: ‘constexpr std::array<std::array<double, 5>, 1>::array(const std::array<std::array<double, 5>, 1>&)’
+/usr/include/c++/11/array:95:12: note:   no known conversion for argument 1 from ‘std::array<std::array<std::complex<double>, 5>, 1>’ to ‘const std::array<std::array<double, 5>, 1>&’
+/usr/include/c++/11/array:95:12: note: candidate: ‘constexpr std::array<std::array<double, 5>, 1>::array(std::array<std::array<double, 5>, 1>&&)’
+/usr/include/c++/11/array:95:12: note:   no known conversion for argument 1 from ‘std::array<std::array<std::complex<double>, 5>, 1>’ to ‘std::array<std::array<double, 5>, 1>&&’
+In file included from OfflineFunction.cc:24:
+../../../lib/ArcsMatrix.hh: In instantiation of ‘constexpr ARCS::ArcsMat<M, N, T>::ArcsMat(ARCS::ArcsMat<P, Q, R>&&) [with long unsigned int P = 4; long unsigned int Q = 1; R = std::complex<double>; long unsigned int M = 4; long unsigned int N = 1; T = double]’:
+../../../lib/ArcsControl.hh:739:20:   required from ‘constexpr void ARCS::ArcsControl::ObserverPlace(const ARCS::ArcsMat<M, N, T>&, const ARCS::ArcsMat<P, Q, R>&, const ARCS::ArcsMat<D, E, F>&, const ARCS::ArcsMat<G, H, L>&, ARCS::ArcsMat<V, W, X>&, T) [with long unsigned int M = 3; long unsigned int N = 3; T = double; long unsigned int MB = 3; long unsigned int NB = 1; TB = double; long unsigned int MC = 1; long unsigned int NC = 3; TC = double; long unsigned int MP = 3; long unsigned int NP = 1; TP = std::complex<double>; long unsigned int MK = 3; long unsigned int NK = 1; TK = double]’
+../../../lib/ArcsControl.hh:793:16:   required from here
+../../../lib/ArcsMatrix.hh:283:76: error: no matching function for call to ‘std::array<std::array<double, 4>, 1>::array(std::array<std::array<std::complex<double>, 4>, 1>)’
+  283 |                         : Nindex(0), Mindex(0), Status(right.GetStatus()), Data(right.GetData())
+      |                                                                            ^~~~~~~~~~~~~~~~~~~~~
+In file included from OfflineFunction.cc:21:
+/usr/include/c++/11/array:95:12: note: candidate: ‘std::array<std::array<double, 4>, 1>::array()’
+   95 |     struct array
+      |            ^~~~~
+/usr/include/c++/11/array:95:12: note:   candidate expects 0 arguments, 1 provided
+/usr/include/c++/11/array:95:12: note: candidate: ‘constexpr std::array<std::array<double, 4>, 1>::array(const std::array<std::array<double, 4>, 1>&)’
+/usr/include/c++/11/array:95:12: note:   no known conversion for argument 1 from ‘std::array<std::array<std::complex<double>, 4>, 1>’ to ‘const std::array<std::array<double, 4>, 1>&’
+/usr/include/c++/11/array:95:12: note: candidate: ‘constexpr std::array<std::array<double, 4>, 1>::array(std::array<std::array<double, 4>, 1>&&)’
+/usr/include/c++/11/array:95:12: note:   no known conversion for argument 1 from ‘std::array<std::array<std::complex<double>, 4>, 1>’ to ‘std::array<std::array<double, 4>, 1>&&’
+make: *** [../../../sys/Makefile:110: OfflineFunction.o] Error 1
