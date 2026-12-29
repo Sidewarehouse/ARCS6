@@ -13,6 +13,7 @@
 // MIT License. For details, see the LICENSE file.
 
 // 基本のインクルードファイル
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cassert>
@@ -30,6 +31,7 @@ using namespace ARCS;
 using namespace ArcsMatrix;
 
 // プロトタイプ宣言
+bool ArcsMatCheck(void);	//!< 行列演算の自動検証
 void ArcsMatTest(void);		//!< ArcsMatクラスのテストコード
 void ArcsVarMatTest(void);	//!< ArcsVarMatクラスのテストコード
 
@@ -43,6 +45,7 @@ int main(void){
 	//ArcsVarMatTest();	// 可変サイズ行列演算のテスト
 
 
+	if(!ArcsMatCheck()) return EXIT_FAILURE;
 	return EXIT_SUCCESS;	// 正常終了
 }
 
@@ -2029,3 +2032,123 @@ void ArcsVarMatTest(void){
 */
 }
 
+//! @brief 行列演算の境界条件と分解結果の自動検証
+//! @return 全項目が許容誤差内ならtrue
+bool ArcsMatCheck(void){
+	printf("\n★★★★★★★ 行列演算の自動検証\n");
+	using C = std::complex<double>;
+	using Mat = ArcsMat<2,2>;
+	size_t total = 0, failed = 0;
+	constexpr double tol = 1e-10;
+
+	// 最大要素を基準に誤差を正規化する。零行列との比較だけ絶対誤差を使う。
+	auto check = [&](const char* name, const auto& actual, const auto& expected){
+		double error = 0, scale = 0;
+		bool finite = true;
+		for(size_t j = 1; j <= expected.GetWidth(); ++j){
+			for(size_t i = 1; i <= expected.GetHeight(); ++i){
+				const double diff = std::abs(actual(i,j) - expected(i,j));
+				const double ref = std::abs(expected(i,j));
+				if(!std::isfinite(diff) || !std::isfinite(ref)) finite = false;
+				error = std::max(error, diff);
+				scale = std::max(scale, ref);
+			}
+		}
+		if(scale > 0) error /= scale;
+		++total;
+		if(!finite || error > tol){
+			++failed;
+			printf("[FAIL] %s  error=%g  tol=%g\n", name, finite ? error : NAN, tol);
+		}else{
+			printf("[PASS] %s\n", name);
+		}
+	};
+	auto scalar = [&](const char* name, C value, C expected){
+		check(name, ArcsMat<1,1,C>{value}, ArcsMat<1,1,C>{expected});
+	};
+
+	// 出力先に以前の値が残らないことを確認
+	const auto I = Mat::eye();
+	auto Y = Mat::ones();
+	diag(ArcsMat<2,1>{1,1}, Y);
+	check("diag", Y, I);
+	Y = Mat::ones();
+	gettriup(I, Y);
+	check("gettriup", Y, I);
+	Y = Mat::ones();
+	gettrilo(I, Y);
+	check("gettrilo", Y, I);
+
+	// 1×1行列と標本数1の統計量
+	const ArcsMat<1,1> single = {5};
+	const auto [P1,H1] = Hessenberg(single);
+	check("Hessenberg (1x1)", P1*H1*~P1, single);
+	scalar("eig (1x1)", eig(single)[1], 5);
+	scalar("var (1x1)", var(single), 0);
+	scalar("varcolumn (1x1)", varcolumn(single)[1], 0);
+	scalar("varrow (1x1)", varrow(single)[1], 0);
+	scalar("stdev (1x1)", stdev(single), 0);
+
+	// 行交換が必要な行列と微小な非零ピボット
+	const Mat A = {1,2,3,5};
+	auto L = Mat::ones(), U = Mat::ones(), P = Mat::ones();
+	LUP(A,L,U,P);
+	check("LUP: PA = LU", L*U, P*A);
+	const Mat tiny = 1e-15*Mat{1,1,1,2};
+	LUP(tiny,L,U,P);
+	check("LUP: PA = LU (1e-15)", L*U, P*tiny);
+	scalar("det (1e-15)", det(tiny), 1e-30);
+	check("inv: AA^-1 = I", A*inv(A), I);
+	check("inv (1e-15)", tiny*inv(tiny), I);
+	const Mat B = {1,2,4,3};
+	check("linsolve: AX = B", A*linsolve(A,B), B);
+
+	const ArcsMat<3,2> tall = {1,2,3,1,2,4};
+	const auto [Q,R] = QR(tall);
+	check("QR: A = QR", Q*R, tall);
+	check("QR: Q^H Q = I", ~Q*Q, ArcsMat<3,3>::eye());
+	const auto [Us,S,Vs] = SVD(tall);
+	check("SVD: A = USV^H", Us*S*~Vs, tall);
+
+	// ランク落ち行列に対するMoore-Penroseの4条件
+	const ArcsMat<3,2> F = {1,2,2,4,3,6};
+	const auto G = pinv(F);
+	check("pinv: AA+A = A", F*G*F, F);
+	check("pinv: A+AA+ = A+", G*F*G, G);
+	check("pinv: (AA+)^H = AA+", ~(F*G), F*G);
+	check("pinv: (A+A)^H = A+A", ~(G*F), G*F);
+	check("pinv (wide)", pinv(~F), ~G);
+
+	// 複素右辺の劣決定方程式と正定値エルミート行列
+	const ArcsMat<1,2,C> W = {1.0,1i};
+	const ArcsMat<1,1,C> b = {1i};
+	check("linsolve: Ax = b (complex)", W*linsolve(W,b), b);
+	const ArcsMat<2,2,C> H = {2.0,1i,-1i,2.0};
+	auto Lh = ArcsMat<2,2,C>::ones(), D = Lh;
+	LDL(H,Lh,D);
+	check("LDL: A = LDL^H", Lh*D*~Lh, H);
+	const auto Rh = Cholesky(H);
+	check("Cholesky: A = R^H R", ~Rh*Rh, H);
+
+	// 副対角の途中に零がある場合の収束と固有値を検証
+	const ArcsMat<3,3> block = {1,0,0,0,2,1,0,1,2};
+	const auto [Z,T] = Schur(block);
+	check("Schur: A = UTU^H", Z*T*~Z, block);
+	check("Schur: triangular", T, gettriup(T));
+	const auto e = eig(block);
+	scalar("eig: trace", e[1]+e[2]+e[3], 5);
+	scalar("eig: second coefficient", e[1]*e[2]+e[2]*e[3]+e[3]*e[1], 7);
+	scalar("eig: determinant", e[1]*e[2]*e[3], 3);
+	const auto [V,E] = eigvec(H);
+	check("eigvec: AV = VD", H*V, V*E);
+	check("eigvec: normalized columns", getdiag(~V*V), ArcsMat<2,1,C>::ones());
+
+	// 純虚数ベクトルの不偏分散と標準偏差
+	const ArcsMat<2,1,C> v = {1i,-1i};
+	scalar("var (complex)", var(v), 2);
+	scalar("varcolumn (complex)", varcolumn(v)[1], 2);
+	scalar("varrow (complex)", varrow(~v)[1], 2);
+	scalar("stdev (complex)", stdev(v), std::sqrt(2.0));
+	printf("ArcsMat: %zu passed, %zu failed\n", total-failed, failed);
+	return failed == 0;
+}

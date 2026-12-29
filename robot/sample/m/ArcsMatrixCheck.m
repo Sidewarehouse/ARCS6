@@ -4,6 +4,7 @@ clc;
 clear;
 format short
 %format longE
+diary('arcsmat_results_m.txt');
 
 disp '◆ 行列宣言とセットのテスト'
 A = [
@@ -710,4 +711,6 @@ vpol2 = rot90([2.0 + 1.0i, 3.0 + 2.0i], 2)
 vcoef2 = poly(vpol2)
 vpol3 = rot90([11.6219 + 0.0i, -0.3110 + 2.6704i, -0.3110 - 2.6704i], 2)
 vcoef3 = poly(vpol3)
+
+diary off;
 

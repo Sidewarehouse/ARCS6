@@ -34,6 +34,8 @@
 #include <complex>
 #include <cstdint>
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
 
 // ARCS組込み用マクロ
 #ifdef ARCS_IN
@@ -1007,6 +1009,19 @@ class ArcsMat {
 			}
 		}
 
+		//! @brief 対称行列かどうかを判定する関数
+		//!        複素数の場合も共役を取らず、転置前後の要素を厳密に比較する。
+		//! @return 対称行列の場合はtrue、それ以外の場合はfalse
+		constexpr bool IsSymmetric(void) const{
+			if constexpr(M != N) return false;
+			for(size_t i = 1; i <= M; ++i){
+				for(size_t j = 1; j < i; ++j){
+					if((*this)(i,j) != (*this)(j,i)) return false;
+				}
+			}
+			return true;
+		}
+
 	public:
 		// ここから下は静的メンバ関数
 
@@ -1858,7 +1873,9 @@ class ArcsMat {
 			static_assert(M == P, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(P == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			for(size_t j = 1; j <= M; ++j) Y(j,j) = static_cast<R>( u(j,1) );
+			for(size_t j = 1; j <= M; ++j)
+				for(size_t i = 1; i <= M; ++i)
+					Y(j,i) = i == j ? static_cast<R>(u(j,1)) : R{};
 		}
 		
 		//! @brief 縦ベクトルの各要素を対角要素に持つ正方行列を生成する関数(戻り値渡し版)
@@ -2446,11 +2463,9 @@ class ArcsMat {
 			static_assert(N == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
 
-			for(size_t j = 1; j <= M; ++j){
-				for(size_t i = j + n - 1; i <= N; ++i){
-					Y(j,i) = static_cast<R>( U(j,i) );
-				}
-			}
+			for(size_t j = 1; j <= M; ++j)
+				for(size_t i = 1; i <= N; ++i)
+					Y(j,i) = i + 1 >= j + n ? static_cast<R>(U(j,i)) : R{};
 		}
 
 		//! @brief n列目を左端として右上の上三角部分のみを返す関数(下三角部分はゼロ)(戻り値渡し版)
@@ -2474,11 +2489,9 @@ class ArcsMat {
 			static_assert(N == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
 
-			for(size_t i = 1; i <= N; ++i){
-				for(size_t j = i + m - 1; j <= M; ++j){
-					Y(j,i) = static_cast<R>( U(j,i) );
-				}
-			}
+			for(size_t i = 1; i <= N; ++i)
+				for(size_t j = 1; j <= M; ++j)
+					Y(j,i) = j + 1 >= i + m ? static_cast<R>(U(j,i)) : R{};
 		}
 
 		//! @brief m行目を上端として左下の下三角部分のみを返す関数(上三角部分はゼロ)(戻り値渡し版)
@@ -2540,7 +2553,7 @@ class ArcsMat {
 				}
 
 				// LU分解のコア部分
-				if( std::abs( X(i,i) ) < ArcsMatrix::EPSILON ){
+				if( X(i,i) == T{} ){
 					// 対角要素が零なら，i列目においてはLU分解は完了
 				}else{
 					for(size_t j = i + 1; j <= M; ++j){
@@ -2835,25 +2848,26 @@ class ArcsMat {
 			static_assert(ArcsMatrix::IsApplicable<T>,  "ArcsMat: Type Error");	// 対応可能型チェック
 			static_assert(ArcsMatrix::IsApplicable<TL>, "ArcsMat: Type Error");	// 対応可能型チェック
 			static_assert(ArcsMatrix::IsApplicable<TD>, "ArcsMat: Type Error");	// 対応可能型チェック
-			L(1,1) = A(1,1);
-			D(1,1) = static_cast<T>(1)/L(1,1);
-			
-			for(size_t i = 2; i <= N; ++i){
+			// A = L D L^H （単位下三角、ピボット交換なし）
+			const bool symmetric = A.IsSymmetric();
+			auto lower = ArcsMat<M,M,T>::eye();
+			ArcsMat<M,M,T> diagonal;
+			for(size_t i = 1; i <= M; ++i){
 				for(size_t j = 1; j <= i; ++j){
-					T lld = A(i,j);
+					T value = A(i,j);
 					for(size_t k = 1; k < j; ++k){
-						lld -= L(i,k)*L(j,k)*D(k,k);
+						T factor = lower(j,k);
+						if constexpr(ArcsMatrix::IsComplex<T>){
+							if(!symmetric) factor = std::conj(factor);
+						}
+						value -= lower(i,k)*factor*diagonal(k,k);
 					}
-					L(i,j) = lld;
+					if(i == j) diagonal(i,i) = value;
+					else lower(i,j) = value/diagonal(j,j);
 				}
-				D(i,i) = static_cast<T>(1)/L(i,i);
 			}
-			
-			// MATLABに準拠させるための等価変換を実行
-			const auto l = ArcsMat<M,1,T>::ones();						// [C++20移行時にconstexprに改修]
-			const ArcsMat<M,1,T> d = l % ArcsMat<M,N,T>::getdiag(D);	// 対角要素の逆数を抽出
-			L = L*D;
-			D = ArcsMat<M,1,T>::diag(d);
+			L = lower;
+			D = diagonal;
 		}
 		
 		//! @brief 修正コレスキー分解(LDL分解) (タプル返し版)
@@ -2879,7 +2893,7 @@ class ArcsMat {
 			ArcsMat<M,N,T> L, D;
 			ArcsMat<M,N,T>::LDL(A, L, D);	// まず、LDL分解してから、
 			L = L*ArcsMat<M,N,T>::sqrt(D);	// 次に、対角行列の平方根を取って、下三角行列に掛けたものを出力
-			R = ArcsMat<M,N,T>::tp(L);		// MATLABに準拠させるための等価変換を実行
+			R = A.IsSymmetric() ? tp(L) : ~L;		// MATLABに準拠させるための等価変換を実行
 		}
 
 		//! @brief 修正コレスキー分解(戻り値返し版)
@@ -3045,12 +3059,13 @@ class ArcsMat {
 			// 　dR = b'
 			// と書けるので、dについて解く。Rは縦長上三角行列なので、下記の前進代入法で求まる。
 			const auto [Q, R] = ArcsMat<N,M,T>::QR(~A);
+			const auto bh = ~b;
 			ArcsMat<1,MX,T> d;
 			T buff = 0;				// 行方向加算用のバッファ
-			d(1,1) = b[1]/R(1,1);	// 1列目は1列目の対角項で割るだけ
+			d(1,1) = bh(1,1)/R(1,1);	// 1列目は1列目の対角項で割るだけ
 			for(size_t i = 2; i <= M; ++i){
 				for(size_t j = 1; j < i; ++j) buff += R(j,i)*d(1,j);
-				d(1,i) = (b[i] - buff)/R(i,i);	// i列目の答え
+				d(1,i) = (bh(1,i) - buff)/R(i,i);	// i列目の答え
 				buff = 0;
 			}
 
@@ -3188,17 +3203,75 @@ class ArcsMat {
 		//! @param[out]	Y	出力行列
 		template<size_t P, size_t Q, typename R = double>
 		static constexpr void pinv(const ArcsMat<M,N,T>& A, ArcsMat<P,Q,R>& Y){
-			static_assert(M != N, "ArcsMat: Size Error");	// 非正方行列チェック
 			static_assert(M == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(N == P, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
 			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			if constexpr(N < M){
-				// 縦長行列の場合
-				Y = ArcsMat<N,N,T>::inv(~A*A)*~A;
-			}else if constexpr(M < N){
-				// 横長行列の場合
-				Y = ~A*ArcsMat<M,M,T>::inv(A*~A);
+			if constexpr(M < N){
+				Y = ~ArcsMat<N,M,T>::pinv(~A);
+			}else{
+				// 片側Jacobi法で B = (A/scale)V の列を直交化する
+				using Real = decltype(std::real(T{}));
+				constexpr Real eps = std::numeric_limits<Real>::epsilon();
+				Real scale = 0;
+				for(size_t i = 1; i <= M; ++i)
+					for(size_t j = 1; j <= N; ++j)
+						scale = std::max(scale, Real(std::abs(A(i,j))));
+				if(scale == 0){ Y.FillAllZero(); return; }
+				auto B = A/T(scale);
+				auto V = ArcsMat<N,N,T>::eye();
+				auto adj = [](T x) -> T {
+					if constexpr(ArcsMatrix::IsComplex<T>) return std::conj(x);
+					else return x;
+				};
+				for(size_t sweep = 0; ; ++sweep){
+					if(sweep == 100) throw std::runtime_error("pinv: Jacobi iteration did not converge");
+					bool changed = false;
+					for(size_t p = 1; p < N; ++p){
+						for(size_t q = p+1; q <= N; ++q){
+							Real x = 0, y = 0;
+							T dot{};
+							for(size_t i = 1; i <= M; ++i){
+								x += std::real(adj(B(i,p))*B(i,p));
+								y += std::real(adj(B(i,q))*B(i,q));
+								dot += adj(B(i,p))*B(i,q);
+							}
+							const Real r = std::abs(dot);
+							if(std::min(x,y) <= eps*eps || r <= eps*M*std::sqrt(x*y)) continue;
+							const Real tau = (y-x)/(2*r);
+							const Real t = (tau < 0 ? -1 : 1)/(std::abs(tau)+std::sqrt(1+tau*tau));
+							const Real c = 1/std::sqrt(1+t*t);
+							const T s = (dot/r)*(c*t);
+							auto rotate = [&](auto& Z, size_t rows){
+								for(size_t i = 1; i <= rows; ++i){
+									const T u = Z(i,p), v = Z(i,q);
+									Z(i,p) = c*u - adj(s)*v;
+									Z(i,q) = s*u + c*v;
+								}
+							};
+							rotate(B,M);
+							rotate(V,N);
+							changed = true;
+						}
+					}
+					if(!changed) break;
+				}
+				// A+ = V diag(1/||B_j||^2) B^H / scale
+				std::array<Real,N> norm2{};
+				Real largest = 0;
+				for(size_t j = 1; j <= N; ++j){
+					for(size_t i = 1; i <= M; ++i)
+						norm2[j-1] += std::real(adj(B(i,j))*B(i,j));
+					largest = std::max(largest,norm2[j-1]);
+				}
+				ArcsMat<N,M,T> result;
+				for(size_t j = 1; j <= N; ++j){
+					if(norm2[j-1] <= largest*(M*eps)*(M*eps)) continue;
+					for(size_t i = 1; i <= N; ++i)
+						for(size_t k = 1; k <= M; ++k)
+							result(i,k) += V(i,j)*adj(B(k,j))/norm2[j-1];
+				}
+				Y = result/T(scale);
 			}
 		}
 		
@@ -3232,7 +3305,7 @@ class ArcsMat {
 			ArcsMat<M,1,T> h, u, v;
 			P = ArcsMat<M,N,T>::eye();
 			H = A;
-			for(size_t k = 1; k <= M - 2; ++k){
+			for(size_t k = 1; k + 1 < M; ++k){
 				h = ArcsMat<M,1,T>::shiftup( ArcsMat<M,N,T>::getcolumn(H, k), k);
 				if constexpr(ArcsMatrix::IsComplex<T>){
 					u[1] = -std::exp( std::complex( 0.0, std::arg(h[1])) )*std::sqrt( (~h*h)[1] );
@@ -3285,31 +3358,48 @@ class ArcsMat {
 			S = H;
 			T a = 0, b = 0, c = 0, d= 0, alpha_p = 0, alpha_m = 0, alpha = 0;
 			ArcsMat<M,N,T> W, Q, R, V;
+			size_t iterations = 0;
 			while(1 < k){
-				k = (ArcsMat<M,N,T>::getdiag(S, -1)).GetNumOfNonZero() + 1;
-				if(1 < k){
+				// 末尾の収束済みブロックを除き、最後の未収束ブロックだけを反復
+				if(std::abs(S(k,k-1)) <= ArcsMatrix::EPSILON*(std::abs(S(k,k))+std::abs(S(k-1,k-1)))){
+					S(k,k-1) = T{};
+					--k;
+					continue;
+				}
+				if(++iterations > 256*M) throw std::runtime_error("Schur: QR iteration did not converge");
+				size_t first = k-1;
+				while(first > 1 && S(first,first-1) != T{}) --first;
+				{
 					// Wilkinsonシフト量αの計算
 					a = S(k,k);
 					b = S(k-1,k-1);
 					c = S(k-1,k);
 					d = S(k,k-1);
-					alpha_p = ( a + b + std::sqrt( std::pow(a - b, 2) + 4.0*c*d ) )/2.0;
-					alpha_m = ( a + b - std::sqrt( std::pow(a - b, 2) + 4.0*c*d ) )/2.0;
-					if( std::abs(alpha_p - a) < std::abs(alpha_m - a) ){
-						alpha = alpha_p;
-					}else{
-						alpha = alpha_m;
+					const T delta = (a-b)*(a-b) + T(4)*c*d;
+					if constexpr(!ArcsMatrix::IsComplex<T>){
+						if(delta < 0 && first == k-1){
+							// 複素共役固有値の実Schurブロック
+							k -= 2;
+							continue;
+						}
 					}
+					T root{};
+					if constexpr(ArcsMatrix::IsComplex<T>) root = std::sqrt(delta);
+					else root = std::sqrt(std::max(T{},delta));
+					alpha_p = (a+b+root)/T(2);
+					alpha_m = (a+b-root)/T(2);
+					alpha = std::abs(alpha_p-a) < std::abs(alpha_m-a) ? alpha_p : alpha_m;
 
 					// 原点シフトを用いたQR分解法によりシュール分解
 					W.FillAllZero();
-					ArcsMat<M,N,T>::copymatrix(S - alpha*I,1,k,1,k, W,1,1);
+					ArcsMat<M,N,T>::copymatrix(S - alpha*I,first,k,first,k, W,first,first);
 					ArcsMat<M,N,T>::QR(W, Q, R);
 					V = I;
-					ArcsMat<M,N,T>::copymatrix(Q,1,k,1,k, V,1,1);
+					ArcsMat<M,N,T>::copymatrix(Q,first,k,first,k, V,first,first);
 					U = U*V;
 					S = ~V*S*V;
-					S.ZeroingTriLo();
+					for(size_t j = first; j < k; ++j)
+						for(size_t i = j+2; i <= k; ++i) S(i,j) = T{};
 				}
 			}
 		}
@@ -3781,7 +3871,14 @@ class ArcsMat {
 			for(size_t m = 1; m <= M; ++m){
 				ArcsMat<M,N,T>::setrow(W, ArcsMat<M,N,T>::getrow(U, m) - ubar, m);	// 列の平均で引く
 			}
-			y = ArcsMat<M,N,T>::sumcolumn(W & W)/static_cast<T>(M - 1);	// 要素ごとに2乗して列の総和、不偏分散を計算
+			if constexpr(M == 1){
+				y.FillAllZero();
+			}else{
+				ArcsMat<M,N,T> squares;
+				if constexpr(ArcsMatrix::IsComplex<T>) squares = W & conj(W);
+				else squares = W & W;
+				y = ArcsMat<M,N,T>::sumcolumn(squares)/static_cast<T>(M - 1);
+			}
 		}
 
 		//! @brief 縦方向の分散を計算する関数 行列入力-横ベクトル出力版 (戻り値返し版)
@@ -3808,7 +3905,14 @@ class ArcsMat {
 			for(size_t n = 1; n <= N; ++n){
 				ArcsMat<M,N,T>::setcolumn(W, ArcsMat<M,N,T>::getcolumn(U, n) - ubar, n);	// 行の平均で引く
 			}
-			y = ArcsMat<M,N,T>::sumrow(W & W)/static_cast<T>(N - 1);	// 要素ごとに2乗して行の総和、不偏分散を計算
+			if constexpr(N == 1){
+				y.FillAllZero();
+			}else{
+				ArcsMat<M,N,T> squares;
+				if constexpr(ArcsMatrix::IsComplex<T>) squares = W & conj(W);
+				else squares = W & W;
+				y = ArcsMat<M,N,T>::sumrow(squares)/static_cast<T>(N - 1);
+			}
 		}
 
 		//! @brief 横方向の分散を計算する関数 行列入力-縦ベクトル出力版 (戻り値返し版)
@@ -3849,7 +3953,14 @@ class ArcsMat {
 			static_assert(ArcsMatrix::IsApplicable<T>,  "ArcsMat: Type Error");	// 対応可能型チェック
 			const T Ubar = ArcsMat<M,N,T>::mean(U);	// 要素全体の平均を計算
 			const ArcsMat<M,N,T> W = U - Ubar;		// 平均で引く
-			return ArcsMat<M,N,T>::sum(W & W)/static_cast<T>(M*N - 1);	// 要素ごとに2乗して総和、不偏分散を計算
+			if constexpr(M*N == 1){
+				return T{};
+			}else{
+				ArcsMat<M,N,T> squares;
+				if constexpr(ArcsMatrix::IsComplex<T>) squares = W & conj(W);
+				else squares = W & W;
+				return ArcsMat<M,N,T>::sum(squares)/static_cast<T>(M*N - 1);
+			}
 		}
 
 		//! @brief 縦方向の標準偏差を計算する関数 行列入力-横ベクトル出力版 (引数渡し版)
