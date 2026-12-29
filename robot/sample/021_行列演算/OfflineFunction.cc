@@ -2127,4 +2127,25 @@ void ArcsVarMatTest(void){
 	C = B;
 	C.Disp();
 	//C = Alpha;	// ←サイズエラー！
+
+	// 固定サイズ行列と可変サイズ行列の相互変換
+	printf("\n★★★★★★★ LoadMatrixとStoreMatrixの動作確認\n");
+	const ArcsMat<2,3,int> srcMat = {
+		1, 2, 3,
+		4, 5, 6
+	};
+	ArcsVarMat<double> varMat;
+	varMat.LoadMatrix(srcMat);	// 1行1列から2行3列に変更して読み込む
+	varMat.Disp();
+	assert(varMat.GetHeight() == 2 && varMat.GetWidth() == 3);
+
+	ArcsMat<2,3,int> dstMat;
+	varMat.StoreMatrix(dstMat);	// 固定サイズ行列に書き戻す
+	dstMat.Disp("% d");
+	for(size_t m = 1; m <= 2; ++m){
+		for(size_t n = 1; n <= 3; ++n){
+			assert(varMat(m,n) == srcMat(m,n));
+			assert(dstMat(m,n) == srcMat(m,n));
+		}
+	}
 }

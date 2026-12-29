@@ -29,6 +29,7 @@
 #endif
 
 #include "ArcsVarMatrix.hh"
+#include "ArcsMatrix.hh"
 
 // ARCS名前空間
 namespace ARCS {
@@ -496,6 +497,34 @@ class ArcsVarMat {
 		//! @return	2次元vectorコンテナの参照
 		constexpr const std::vector<std::vector<T>>& ReadOnlyRef(void) const{
 			return Data;
+		}
+
+		//! @brief ArcsMatのサイズに合わせて全要素を読み込む関数
+		//! @param[in] src 読み込み元の固定サイズ行列
+		template<size_t H, size_t W, typename R>
+		constexpr void LoadMatrix(const ArcsMat<H, W, R>& src){
+			Resize(H, W);
+			const auto& data = src.ReadOnlyRef();
+			for(size_t i = 0; i < W; ++i){
+				for(size_t j = 0; j < H; ++j){
+					Data[i][j] = static_cast<T>(data[i][j]);
+				}
+			}
+		}
+
+		//! @brief 同じサイズのArcsMatに全要素を書き出す関数
+		//! @param[out] dst 書き込み先の固定サイズ行列
+		template<size_t H, size_t W, typename R>
+		constexpr void StoreMatrix(ArcsMat<H, W, R>& dst) const{
+			if(M != H || N != W){
+				arcs_assert(false);
+				return;
+			}
+			for(size_t i = 0; i < W; ++i){
+				for(size_t j = 0; j < H; ++j){
+					dst(j + 1, i + 1) = static_cast<R>(Data[i][j]);
+				}
+			}
 		}
 
 };
