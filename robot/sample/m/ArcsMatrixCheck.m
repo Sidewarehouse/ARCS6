@@ -1,4 +1,4 @@
-% ARCS-Matrix行列演算チェック用MATLABコード
+% ArcsMatrix行列演算チェック用MATLABコード
 % Yokokura, Yuki 2026/12/29
 clc;
 clear;

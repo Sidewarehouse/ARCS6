@@ -2,6 +2,7 @@
 //! @brief ArcsControl: 制御器実装クラス
 //!
 //! 制御理論に関係する様々なアルゴリズムを詰め合わせたヘッダ
+//! MATLABの計算結果とほぼ完全な一致を確認
 //!
 //! @date 2026/12/29
 //! @author Yokokura, Yuki

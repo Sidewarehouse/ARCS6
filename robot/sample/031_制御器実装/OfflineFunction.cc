@@ -1,6 +1,6 @@
 //! @file OfflineFunction.cc
 //! @brief ARCS6 オフライン計算用メインコード
-//! @date 2024/08/16
+//! @date 2026/12/30
 //! @author Yokokura, Yuki
 //!
 //! @par オフライン計算用のメインコード
@@ -9,7 +9,7 @@
 //! - ARCSライブラリはもちろんそのままいつも通り使用可能。
 //! - 従って，オフラインで何か計算をしたいときに，このソースコードに記述すれば良い。
 //!
-// Copyright (C) 2011-2024 Yokokura, Yuki
+// Copyright (C) 2011-2026 Yokokura, Yuki
 // MIT License. For details, see the LICENSE file.
 
 // 基本のインクルードファイル
@@ -45,27 +45,27 @@ int main(void){
 		0,
 		0};
 	constexpr ArcsMat<1,3> cp = {1, 0, 0};
-	disp(Ap);
-	disp(bp);
-	disp(cp);
+	dispf(Ap, "% .15e");
+	dispf(bp, "% .15e");
+	dispf(cp, "% .15e");
 
 	printf("◆ 連続リアプノフ方程式の解(MATLABでいうlyap)\n");
 	constexpr auto Qp = ArcsMat<3,3>::eye();
 	ArcsMat<3,3> Xp;
 	ArcsControl::Lyapunov(Ap, Qp, Xp);		// AX + XA' + Q = 0 の解X (引数渡し版)
 	Xp = ArcsControl::Lyapunov(Ap, Qp);		// AX + XA' + Q = 0 の解X (戻り値返し版)
-	dispf(Xp, "% 8.4f");
+	dispf(Xp, "% .15e");
 	constexpr auto Xpx = ArcsControl::Lyapunov(Ap, Qp);		// コンパイル時に連続リアプノフ方程式を計算
-	dispf(Xpx, "% 8.4f");
-	printf("|| AX + XA' + Q || = %e\n\n", norm(Ap*Xp + Xp*~Ap + Qp));	// ←ほぼゼロならオーケー
+	dispf(Xpx, "% .15e");
+	printf("|| AX + XA' + Q || = % .15e\n\n", norm(Ap*Xp + Xp*~Ap + Qp));	// ←ほぼゼロならオーケー
 
 	printf("◆ 離散リアプノフ方程式の解(MATLABでいうdlyap)\n");
 	ArcsControl::DiscLyapunov(Ap, Qp, Xp);	// AXA' - X + Q = 0 の解X (引数渡し版)
 	Xp = ArcsControl::DiscLyapunov(Ap, Qp);	// AXA' - X + Q = 0 の解X (戻り値返し版)
-	dispf(Xp, "% 8.4f");
+	dispf(Xp, "% .15e");
 	constexpr auto Xpx2 = ArcsControl::DiscLyapunov(Ap, Qp);// コンパイル時に離散リアプノフ方程式を解く
-	dispf(Xpx2, "% 8.4f");
-	printf("|| AXA' - X + Q || = %e\n\n", norm(Ap*Xp*~Ap - Xp + Qp));	// ←ほぼゼロならオーケー
+	dispf(Xpx2, "% .15e");
+	printf("|| AXA' - X + Q || = % .15e\n\n", norm(Ap*Xp*~Ap - Xp + Qp));	// ←ほぼゼロならオーケー
 
 	printf("◆ 原点零点がある場合のリアプノフ方程式の解\n");
 	ArcsMat<2,2> Az = {
@@ -76,30 +76,30 @@ int main(void){
 		4.4545e3, -9.0909e3,
 		0.0,       0.0
 	};
-	dispf(ArcsControl::Lyapunov(Az, Bz*~Bz), "% 8.4f");	// リアプノフ方程式の一意な解が無い。NaNが出現。
+	dispf(ArcsControl::Lyapunov(Az, Bz*~Bz), "% .15e");	// リアプノフ方程式の一意な解が無い。NaNが出現。
 
 	printf("◆ 可制御/可観測グラミアン(MATLABでいうgram)\n");
 	ArcsMat<3,3> Wpc, Wpo;
 	ArcsControl::GramianCtrb(Ap, bp, Wpc);	// 可制御グラミアン (引数渡し版)
 	Wpc = ArcsControl::GramianCtrb(Ap, bp);	// 可制御グラミアン (戻り値返し版)
-	dispf(Wpc, "% 8.4f");
+	dispf(Wpc, "% .15e");
 	constexpr auto Wpcx = ArcsControl::GramianCtrb(Ap, bp);	// コンパイル時に可制御グラミアンを計算
-	dispf(Wpcx, "% 8.4f");
+	dispf(Wpcx, "% .15e");
 	ArcsControl::GramianObsv(Ap, cp, Wpo);	// 可観測グラミアン (引数渡し版)
 	Wpo = ArcsControl::GramianObsv(Ap, cp);	// 可観測グラミアン (戻り値返し版)
-	dispf(Wpo, "% 8.4f");
+	dispf(Wpo, "% .15e");
 	constexpr auto Wpox = ArcsControl::GramianObsv(Ap, cp);// コンパイル時に可観測グラミアンを計算
-	dispf(Wpox, "% 8.4f");
+	dispf(Wpox, "% .15e");
 
 	printf("◆ 可制御性行列/可観測性行列(MATLABでいうctrb/obsv)\n");
 	ArcsMat<3,3> Uc;
 	ArcsControl::CtrbMat(Ap, bp, Uc);		// 可制御性行列 (引数渡し版)
 	Uc = ArcsControl::CtrbMat(Ap, bp);		// 可制御性行列 (戻り値返し版)
-	dispf(Uc, "%8.4f");
+	dispf(Uc, "% .15e");
 	ArcsMat<3,3> Uo;
 	ArcsControl::ObsvMat(Ap, cp, Uo);		// 可観測性行列 (引数渡し版)
 	Uo = ArcsControl::ObsvMat(Ap, cp);		// 可観測性行列 (戻り値返し版)
-	dispf(Uo, "%8.4f");
+	dispf(Uo, "% .15e");
 
 	printf("◆ 平衡実現(入出力平衡化、MATLABでいうbalreal)\n");
 	ArcsMat<3,3> Aph, Tl, Tr;
@@ -108,21 +108,21 @@ int main(void){
 	ArcsControl::BalanceReal(Ap, bp, cp, Aph, bph, cph);			// 平衡実現 (引数渡し版)
 	ArcsControl::BalanceReal(Ap, bp, cp, Aph, bph, cph, Tl, Tr);	// 平衡実現 (引数渡し版, 平衡化変換行列も取得)
 	std::tie(Aph, bph, cph) = ArcsControl::BalanceReal(Ap, bp, cp);	// 平衡実現 (タプル返し版)
-	dispf(Aph, "% 8.4f");
-	dispf(bph, "% 8.4f");
-	dispf(cph, "% 8.4f");
+	dispf(Aph, "% .15e");
+	dispf(bph, "% .15e");
+	dispf(cph, "% .15e");
 	constexpr auto Abcph = ArcsControl::BalanceReal(Ap, bp, cp);	// コンパイル時に平衡実現
-	dispf(std::get<0>(Abcph), "% 8.4f");
-	dispf(std::get<1>(Abcph), "% 8.4f");
-	dispf(std::get<2>(Abcph), "% 8.4f");
+	dispf(std::get<0>(Abcph), "% .15e");
+	dispf(std::get<1>(Abcph), "% .15e");
+	dispf(std::get<2>(Abcph), "% .15e");
 	const auto Wc  = ArcsControl::GramianCtrb(Ap, bp);
 	const auto Wo  = ArcsControl::GramianObsv(Ap, cp);
 	const auto Wch = ArcsControl::GramianCtrb(Aph, bph);
 	const auto Woh = ArcsControl::GramianObsv(Aph, cph);
-	printf("|| Wc  - Wo  || = %f\n",   norm(Wc - Wo));	// 平衡化前は可制御グラミアンと可観測グラミアンは違うが、
-	printf("|| Wch - Woh || = %f\n\n", norm(Wch - Woh));// 平衡化後は可制御グラミアンと可観測グラミアンが一緒になる
-	dispf(Tl*Wc*~Tl - ~Tr*Wo*Tr, "% 8.4f");				// 平衡化変換行列のチェック (零行列になればOK)
-	dispf(Tl*Tr, "% 8.4f");								// 平衡化変換行列のチェック (単位行列になればOK)
+	printf("|| Wc  - Wo  || = % .15e\n",   norm(Wc - Wo));	// 平衡化前は可制御グラミアンと可観測グラミアンは違うが、
+	printf("|| Wch - Woh || = % .15e\n\n", norm(Wch - Woh));// 平衡化後は可制御グラミアンと可観測グラミアンが一緒になる
+	dispf(Tl*Wc*~Tl - ~Tr*Wo*Tr, "% .15e");				// 平衡化変換行列のチェック (零行列になればOK)
+	dispf(Tl*Tr, "% .15e");								// 平衡化変換行列のチェック (単位行列になればOK)
 
 	printf("◆ 離散化(MATLABでいうc2d)\n");
 	// 2慣性共振系のパラメータ例
@@ -153,11 +153,11 @@ int main(void){
 	ArcsMat<3,2> Btd;
 	ArcsControl::Discretize(Atc, Btc, Atd, Btd, Ts);			// 離散化 (引数渡し版)
 	std::tie(Atd, Btd) = ArcsControl::Discretize(Atc, Btc, Ts);	// 離散化 (タプル返し版)
-	dispf(Atd, "% 8.4f");
-	dispf(Btd, "% 8.4f");
+	dispf(Atd, "% .15e");
+	dispf(Btd, "% .15e");
 	constexpr auto ABtd = ArcsControl::Discretize<13,30>(Atc, Btc, Ts);	// コンパイル時に離散化
-	dispf(std::get<0>(ABtd), "% 8.4f");	// ↑ パデ近似の次数を13, 積分分割数を30に設定
-	dispf(std::get<1>(ABtd), "% 8.4f");	// 積分分割数を増やしすぎると、‘constexpr’ evaluation operation count exceeds limit of 33554432 エラーが出る
+	dispf(std::get<0>(ABtd), "% .15e");	// ↑ パデ近似の次数を13, 積分分割数を30に設定
+	dispf(std::get<1>(ABtd), "% .15e");	// 積分分割数を増やしすぎると、‘constexpr’ evaluation operation count exceeds limit of 33554432 エラーが出る
 
 	printf("◆ システムの判定\n");
 	const bool StblAtc = ArcsControl::IsStable(Atc);			// 安定性判別 (MATLABでいうisstable)
@@ -201,9 +201,9 @@ int main(void){
 	};
 	constexpr ArcsMat<3,1> bcn1 = { 1, 0, 0 };
 	constexpr ArcsMat<1,3> ccn1 = { 1, 0, 0 };
-	disp(Acn1);
-	disp(bcn1);
-	disp(ccn1);
+	dispf(Acn1, "% .15e");
+	dispf(bcn1, "% .15e");
+	dispf(ccn1, "% .15e");
 	ArcsMat<3,3> Acn1t, Pcn1;
 	ArcsMat<3,1> bcn1t;
 	ArcsMat<1,3> ccn1t;
@@ -212,10 +212,10 @@ int main(void){
 	// 可観測正準形式への変換 (タプル返し版)
 	std::tie(Acn1t, bcn1t, ccn1t, Pcn1) =
 	 ArcsControl::Canonical<ArcsControl::CanonicalForm::ACL_OBSV>(Acn1, bcn1, ccn1);
-	dispf(Acn1t, "% 8.3f");
-	dispf(bcn1t, "% 8.3f");
-	dispf(ccn1t, "% 8.3f");
-	dispf(Pcn1,  "% 8.3f");
+	dispf(Acn1t, "% .15e");
+	dispf(bcn1t, "% .15e");
+	dispf(ccn1t, "% .15e");
+	dispf(Pcn1,  "% .15e");
 
 	printf("\n◆ 離散系状態空間モデル\n");
 	ArcsMat<2,2> Ad1 = {			// 離散系A行列
@@ -227,9 +227,9 @@ int main(void){
 		3
 	};
 	ArcsMat<1,2> cd1 = { 0, 1 };	// 離散系C行列
-	disp(Ad1);
-	disp(bd1);
-	disp(cd1);
+	dispf(Ad1, "% .15e");
+	dispf(bd1, "% .15e");
+	dispf(cd1, "% .15e");
 	ArcsControl::DiscStateSpace<2,1,1> Sys1(Ad1, bd1, cd1);	// 離散系状態空間モデル (宣言と同時にABC行列を設定する場合)
 	ArcsControl::DiscStateSpace<2,1,1> Sys1a;	// 離散系状態空間モデル (宣言のみで…
 	Sys1a.SetSystem(Ad1, bd1, cd1);				// 後からABC行列を設定する場合)
@@ -286,9 +286,9 @@ int main(void){
 
 	printf("◆ 連続系状態空間モデル\n");
 	constexpr double Ts2 = 10e-3;	// [s] サンプリング周期
-	disp(Atc);	// 連続系A行列
-	disp(Btc);	// 連続系B行列
-	disp(Ct);	// 連続系C行列
+	dispf(Atc, "% .15e");	// 連続系A行列
+	dispf(Btc, "% .15e");	// 連続系B行列
+	dispf(Ct, "% .15e");	// 連続系C行列
 	ArcsControl::StateSpace<3,2,3> Sys2(Atc, Btc, Ct, Ts2);	// 連続系状態空間モデル (宣言と同時にABC行列を設定する場合)
 	ArcsControl::StateSpace<3,2,3> Sys2a;	// 連続系状態空間モデル (宣言のみで…
 	Sys2a.SetSystem(Atc, Btc, Ct, Ts2);		// 後からABC行列を設定する場合)
@@ -405,14 +405,14 @@ int main(void){
 	};
 	constexpr ArcsMat<3,1> bp1 = { 1, 0, 0 };
 	constexpr ArcsMat<1,3> cp1 = { 1, 0, 0 };
-	dispf(Ap1, "% 8.3f");
-	dispf(bp1, "% 8.3f");
-	dispf(cp1, "% 8.3f");
+	dispf(Ap1, "% .15e");
+	dispf(bp1, "% .15e");
+	dispf(cp1, "% .15e");
 	const ArcsMat<3,1,std::complex<double>> p1 = { -5.0 + 0.0i, -5.0 + 0.0i, -5.0 + 0.0i };	// [rad/s] オブザーバの極(推定帯域)
 	ArcsMat<3,1> kov1;
 	ArcsControl::ObserverPlace(Ap1, bp1, cp1, p1, kov1);	// オブザーバゲインの計算 (引数渡し版)
 	kov1 = ArcsControl::ObserverPlace(Ap1, bp1, cp1, p1); 	// オブザーバゲインの計算 (戻り値返し版)
-	dispf(kov1, "% 8.3f");
+	dispf(kov1, "% .15e");
 	constexpr ArcsMat<4,4> Ap2 = {	// 2慣性系プラントのシステム行列 (x = [ωl, θs, ωm, τl]^T, u = iq, y = ωm)
 		-Dl/Jl,  Ks/Jl		,  0		, -1.0/Jl,
 		-1    ,	 0			,  1.0/Rg	,  0     ,
@@ -426,19 +426,19 @@ int main(void){
 		0
 	};
 	constexpr ArcsMat<1,4> cp2 = {0, 0, 1, 0};
-	dispf(Ap2, "% 8.3f");
-	dispf(bp2, "% 8.3f");
-	dispf(cp2, "% 8.3f");
+	dispf(Ap2, "% .15e");
+	dispf(bp2, "% .15e");
+	dispf(cp2, "% .15e");
 	const double g = 300;	// [rad/s] オブザーバ推定帯域
 	const ArcsMat<4,1,std::complex<double>> p2 = { -g + 0.0i, -g + 0.0i, -g + 0.0i, -g + 0.0i };	// [rad/s] オブザーバの極(推定帯域)
 	ArcsMat<4,1> kov2 = ArcsControl::ObserverPlace(Ap2, bp2, cp2, p2); 	// オブザーバゲインの計算 (戻り値返し版)
-	dispf(kov2, "% 8.3f");
+	dispf(kov2, "% .15e");
 	// 文字式で解析的に解いた場合との比較
 	const double kov21 = -(Jm*Rg*(Dl - 2.0*Jl*g)*(Dl*Dl - 2.0*Dl*Jl*g + 2.0*Jl*Jl*g*g - 2.0*Ks*Jl))/(Jl*Jl*Jl*Ks);
 	const double kov22 = (- Jm*Dl*Dl*Rg*Rg + 4.0*Jm*Dl*Jl*Rg*Rg*g - 6.0*Jm*Jl*Jl*Rg*Rg*g*g + Ks*Jl*Jl + Jm*Ks*Jl*Rg*Rg)/(Jl*Jl*Ks*Rg);
 	const double kov23 = -(Dl*Jm + Dm*Jl - 4.0*Jl*Jm*g)/(Jl*Jm);
 	const double kov24 = -(Jl*Jm*Rg*g*g*g*g)/Ks;
-	printf("k1 = % 8.3f, k2 = % 8.3f, k3 = % 8.3f, k4 = % 8.3f\n\n", kov21, kov22, kov23, kov24);
+	printf("k1 = % .15e, k2 = % .15e, k3 = % .15e, k4 = % .15e\n\n", kov21, kov22, kov23, kov24);
 
 	printf("◆ 状態オブザーバの状態方程式係数の自動計算\n");
 	const double gov1 = 5;	// [rad/s] オブザーバ推定帯域
@@ -447,9 +447,9 @@ int main(void){
 	ArcsMat<3,2> Bo1;
 	ArcsControl::StateObserver(Ap1, bp1, cp1, pov1, Ao1, Bo1, Co1);				// オブザーバ状態方程式係数の計算 (引数渡し版)
 	std::tie(Ao1, Bo1, Co1) = ArcsControl::StateObserver(Ap1, bp1, cp1, pov1);	// オブザーバ状態方程式係数の計算 (戻り値渡し版)
-	dispf(Ao1, "% 8.4f");
-	dispf(Bo1, "% 8.4f");
-	dispf(Co1, "% 8.4f");
+	dispf(Ao1, "% .15e");
+	dispf(Bo1, "% .15e");
+	dispf(Co1, "% .15e");
 
 	return EXIT_SUCCESS;	// 正常終了
 }
