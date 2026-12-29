@@ -8,17 +8,19 @@
 //! ・ArcsMatのヒープ領域版
 //! ・ヒープ領域を使うためArcsMatに比べて低速
 //!
-//! @date 2026/12/27
+//! @date 2026/12/29
 //! @author Yokokura, Yuki
 //
 // Copyright (C) 2011-2026 Yokokura, Yuki
 // MIT License. For details, see the LICENSE file.
 //
-// ・各関数における計算結果はMATLAB/Maximaと比較して合っていることを確認済み。
+// ・各関数の計算結果はMATLABと比較して検証済み。
 // ・下記に関して、MATLABと異なる結果を出力する場合がある：
-// 　- 行列分解の符号関係
-//　 - 複素数のときの行列分解
-// 　- 劣決定のときの線形方程式の解
+// 　- 行列分解における符号、複素位相および基底の選択
+// 　- 固有値および固有ベクトルの出力順序
+// 　- 重根を含む行列の固有値計算における数値誤差
+// 　- 劣決定の線形方程式では最小ノルム解を出力
+// 　　(MATLABのlsqminnormに相当、行フルランクの場合)
 // ・旧来のMatrixクラスのバグ・不具合・不満を一掃。
 
 #ifndef ARCSMATRIX
@@ -2791,12 +2793,30 @@ class ArcsMat {
 				if(converged) break;
 			}
 			
-			// 符号修正
-			for(size_t k = 1; k <= std::min(M,N); ++k){
-				if( std::real( ArcsMatrix::sgn( S(k,k) )) < 0){
-					S(k,k) = -S(k,k);
-					ArcsMat<M,M,T>::setcolumn(U, -ArcsMat<M,M,T>::getcolumn(U, k), k);
+			// Sの対角要素の符号・位相をUの列に移し、特異値を非負実数にする。
+			// 反復後の微小な非対角要素にも逆位相を掛け、USV^Hを保つ。
+			constexpr size_t K = std::min(M,N);
+			for(size_t k = 1; k <= K; ++k){
+				const auto sigma = std::abs(S(k,k));
+				if(sigma != 0){
+					const TS phase = S(k,k)/sigma;
+					for(size_t i = 1; i <= M; ++i) U(i,k) *= phase;
+					for(size_t j = 1; j <= N; ++j) S(k,j) /= phase;
 				}
+				S(k,k) = sigma;
+			}
+
+			// 特異値の降順に並べ、対応する左右の特異ベクトルも交換する。
+			for(size_t k = 1; k < K; ++k){
+				size_t p = k;
+				for(size_t j = k+1; j <= K; ++j){
+					if(std::real(S(p,p)) < std::real(S(j,j))) p = j;
+				}
+				if(p == k) continue;
+				ArcsMat<MS,NS,TS>::swaprow(S, k, p);
+				ArcsMat<MS,NS,TS>::swapcolumn(S, k, p);
+				ArcsMat<MU,NU,TU>::swapcolumn(U, k, p);
+				ArcsMat<MV,NV,TV>::swapcolumn(V, k, p);
 			}
 
 			// Aが正方で且つ複素数の場合には、MATLABに準拠させるための等価変換を実行
@@ -2879,10 +2899,11 @@ class ArcsMat {
 			return {L, D};
 		}
 
-		//! @brief 修正コレスキー分解(引数渡し版)
-		//! @tparam	ML, NL, TL	L行列の高さ, 幅, 要素の型
-		//! @param[in]	A	入力行列
-		//! @param[out]	R	上三角行列
+		//! @brief 正定値行列のコレスキー分解(引数渡し版)
+		//! @note 分解不能の場合はarcs_assertで検出する。
+		//! @tparam	ML, NL, TL	R行列の高さ, 幅, 要素の型
+		//! @param[in]	A	有限な正定値対称行列または正定値エルミート行列
+		//! @param[out]	R	上三角行列 (分解不能の場合は変更しない)
 		template<size_t ML, size_t NL, typename TL = double>
 		static constexpr void Cholesky(const ArcsMat<M,N,T>& A, ArcsMat<ML,NL,TL>& R){
 			static_assert(M == N,  "ArcsMat: Size Error");	// 正方行列チェック
@@ -2890,13 +2911,40 @@ class ArcsMat {
 			static_assert(NL == N, "ArcsMat: Size Error");	// 行列のサイズチェック
 			static_assert(ArcsMatrix::IsApplicable<T>,  "ArcsMat: Type Error");	// 対応可能型チェック
 			static_assert(ArcsMatrix::IsApplicable<TL>, "ArcsMat: Type Error");	// 対応可能型チェック
-			ArcsMat<M,N,T> L, D;
-			ArcsMat<M,N,T>::LDL(A, L, D);	// まず、LDL分解してから、
-			L = L*ArcsMat<M,N,T>::sqrt(D);	// 次に、対角行列の平方根を取って、下三角行列に掛けたものを出力
-			R = A.IsSymmetric() ? tp(L) : ~L;		// MATLABに準拠させるための等価変換を実行
+			// A = R^H R。除算と平方根の前にピボットを検査し、成功時のみ出力する。
+			using Real = decltype(std::real(T{}));
+			constexpr Real tol = 8*std::numeric_limits<Real>::epsilon();
+			auto adj = [](T x) -> T {
+				if constexpr(ArcsMatrix::IsComplex<T>) return std::conj(x);
+				else return x;
+			};
+			ArcsMat<M,N,T> upper;
+			for(size_t j = 1; j <= N; ++j){
+				for(size_t i = 1; i <= j; ++i){
+					const T a = A(i,j), b = adj(A(j,i));
+					const bool finite = std::isfinite(std::abs(a)) && std::isfinite(std::abs(b));
+					arcs_assert(finite);
+					const bool hermitian = std::abs(a-b) <= tol*std::max(std::abs(a),std::abs(b));
+					arcs_assert(hermitian);
+					if(!finite || !hermitian) return;	// アサート無効時も不正な入力では計算を中止
+					T value = a;
+					for(size_t k = 1; k < i; ++k) value -= adj(upper(k,i))*upper(k,j);
+					if(i == j){
+						const Real pivot = std::real(value);
+						const bool positivePivot = std::isfinite(pivot) && pivot > 0;
+						arcs_assert(positivePivot);
+						if(!positivePivot) return;	// アサート無効時の負数の平方根と零除算を防止
+						upper(i,i) = std::sqrt(pivot);
+					}else{
+						upper(i,j) = value/upper(i,i);
+					}
+				}
+			}
+			R = upper;
 		}
 
-		//! @brief 修正コレスキー分解(戻り値返し版)
+		//! @brief 正定値行列のコレスキー分解(戻り値返し版)
+		//! @note 分解不能の場合はarcs_assertで検出する。
 		//! @param[in]	A	入力行列
 		//! @return	上三角行列
 		static constexpr ArcsMat<M,N,T> Cholesky(const ArcsMat<M,N,T>& A){
