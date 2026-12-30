@@ -1786,6 +1786,32 @@ void ArcsMatTest(void){
 	dispf(Acmpx2, DispFmt);
 	MatFile1.Save("Acmpx2", Acmpx2);	// MATファイルに行列データを書き出し
 
+	// メルセンヌ・ツイスタ乱数生成
+	printf("\n★★★★★★★ メルセンヌ・ツイスタ乱数生成\n");
+	RandGen<> Rgen(1234);
+	printf("rand()  = % .15e\n", Rgen.rand());
+	printf("randn() = % .15e\n", Rgen.randn());
+	const auto Urnd = Rgen.rand<3,4>(-1.0, 1.0);	// 一様乱数 [-1, 1)
+	dispf(Urnd, DispFmt);
+	RandGen<int> Rint(1234);
+	ArcsMat<3,4,int> Irnd;
+	Rint.rand(Irnd, 1, 100);	// 1から100までの整数一様乱数
+	disp(Irnd);
+
+	// 同じシードで戻り値形式と引数渡し形式の結果が一致することを確認
+	Rgen.SetSeed(1234);
+	const auto Grnd = Rgen.randn<3,3>(2.0, 3.0);	// 平均値2、標準偏差3
+	dispf(Grnd, DispFmt);
+	Rgen.SetSeed(1234);
+	ArcsMat<3,3> Grnd2;
+	Rgen.randn(Grnd2, 2.0, 3.0);
+	dispf(Grnd2, DispFmt);
+	for(size_t n = 1; n <= 3; ++n){
+		for(size_t m = 1; m <= 3; ++m){
+			assert(Grnd(m,n) == Grnd2(m,n));
+		}
+	}
+
 	// std::variantを使った例1
 	printf("\n★★★★★★★ std::variantを使った例1\n");
 	std::variant<ArcsMat<3,3>, ArcsMat<3,1>> Avrt1, xvrt1, yvrt1;	// 3x3と3x1の両方を保持できる行列型の変数

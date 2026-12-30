@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <limits>
+#include <random>
 #include <stdexcept>
 
 // ARCS組込み用マクロ
@@ -5968,6 +5969,99 @@ namespace ArcsMatrix {
 
 // ArcsMatrixに付随するクラス
 namespace ArcsMatrix {
+	//! @brief メルセンヌ・ツイスタ乱数生成クラス
+	//! @tparam T 乱数のデータ型 (デフォルト値 = double型)
+	template<typename T = double>
+	class RandGen {
+		static_assert(std::is_same_v<T,int> || std::is_same_v<T,float> ||
+			std::is_same_v<T,double> || std::is_same_v<T,long double>, "RandGen: Type Error");
+
+		public:
+			//! @brief コンストラクタ
+			RandGen() : RandGen(std::random_device{}()) {}
+
+			//! @brief コンストラクタ(シード指定版)
+			explicit RandGen(const uint32_t Seed)
+				: MersenneTwister(Seed), UniformRandom(), GaussianRandom() {}
+
+			RandGen(RandGen&&) = default;
+			~RandGen() = default;
+
+			//! @brief 乱数シードを設定し、分布が保持する乱数も破棄する
+			void SetSeed(const uint32_t Seed){
+				MersenneTwister.seed(Seed);
+				UniformRandom.reset();
+				GaussianRandom.reset();
+			}
+
+			//! @brief 乱数シードを再取得する
+			void ResetSeed(void){
+				SetSeed(std::random_device{}());
+			}
+
+			//! @brief 一様乱数を返す (整数は両端を含み、実数は上限を含まない)
+			T rand(const T Min = 0, const T Max = 1){
+				arcs_assert(Min <= Max);
+				return UniformRandom(MersenneTwister, typename UniformDist::param_type(Min, Max));
+			}
+
+			//! @brief 平均値Mean、標準偏差StdDevの正規分布乱数を返す
+			T randn(const T Mean = 0, const T StdDev = 1){
+				static_assert(std::is_floating_point_v<T>, "RandGen: Floating Point Type Only");
+				arcs_assert(0 < StdDev);
+				return GaussianRandom(MersenneTwister, typename GaussianDist::param_type(Mean, StdDev));
+			}
+
+			//! @brief 一様乱数行列を生成する関数(引数渡し形式)
+			template<size_t M, size_t N>
+			void rand(ArcsMat<M,N,T>& Y, const T Min = 0, const T Max = 1){
+				for(size_t n = 1; n <= N; ++n){
+					for(size_t m = 1; m <= M; ++m){
+						Y(m,n) = rand(Min, Max);
+					}
+				}
+			}
+
+			//! @brief 一様乱数行列を生成する関数(戻り値形式)
+			template<size_t M, size_t N>
+			ArcsMat<M,N,T> rand(const T Min = 0, const T Max = 1){
+				ArcsMat<M,N,T> Y;
+				rand(Y, Min, Max);
+				return Y;
+			}
+
+			//! @brief 正規分布乱数行列を生成する関数(引数渡し形式)
+			template<size_t M, size_t N>
+			void randn(ArcsMat<M,N,T>& Y, const T Mean = 0, const T StdDev = 1){
+				for(size_t n = 1; n <= N; ++n){
+					for(size_t m = 1; m <= M; ++m){
+						Y(m,n) = randn(Mean, StdDev);
+					}
+				}
+			}
+
+			//! @brief 正規分布乱数行列を生成する関数(戻り値形式)
+			template<size_t M, size_t N>
+			ArcsMat<M,N,T> randn(const T Mean = 0, const T StdDev = 1){
+				ArcsMat<M,N,T> Y;
+				randn(Y, Mean, StdDev);
+				return Y;
+			}
+
+		private:
+			RandGen(const RandGen&) = delete;
+			RandGen& operator=(const RandGen&) = delete;
+
+			using RealType = std::conditional_t<std::is_floating_point_v<T>, T, double>;
+			using UniformDist = std::conditional_t<std::is_same_v<T,int>,
+				std::uniform_int_distribution<int>, std::uniform_real_distribution<RealType>>;
+			using GaussianDist = std::normal_distribution<RealType>;
+
+			std::mt19937 MersenneTwister;	//!< メルセンヌ・ツイスタ(32bit版)
+			UniformDist UniformRandom;		//!< 一様分布
+			GaussianDist GaussianRandom;	//!< 正規分布
+	};
+
 	//! @brief MATファイル保存クラス(MATLAB Level 4対応)
 	//! @tparam 
 	//template <>
