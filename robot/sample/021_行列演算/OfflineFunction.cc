@@ -1778,13 +1778,40 @@ void ArcsMatTest(void){
 	
 	// MATファイルへの保存 (MATLAB Level 4対応)
 	printf("\n★★★★★★★ MATファイルへの保存 (MATLAB Level 4)\n");
-	MatExport MatFile1("save_test.mat");// MATファイルを新規作成
-	dispf(Aexp1, DispFmt);
-	MatFile1.Save("Aexp1", Aexp1);		// MATファイルに行列データを書き出し
-	dispf(Yexp2x, DispFmt);
-	MatFile1.Save("Yexp2x", Yexp2x);	// MATファイルに行列データを書き出し
-	dispf(Acmpx2, DispFmt);
-	MatFile1.Save("Acmpx2", Acmpx2);	// MATファイルに行列データを書き出し
+	{
+		MatExport MatFile1("save_test.mat");// MATファイルを新規作成
+		dispf(Aexp1, DispFmt);
+		MatFile1.Save("Aexp1", Aexp1);		// MATファイルに行列データを書き出し
+		dispf(Yexp2x, DispFmt);
+		MatFile1.Save("Yexp2x", Yexp2x);	// MATファイルに行列データを書き出し
+		dispf(Acmpx2, DispFmt);
+		MatFile1.Save("Acmpx2", Acmpx2);	// MATファイルに行列データを書き出し
+	}	// 読み込み前にMATファイルを閉じる
+
+	// MATファイルからの読み込み (MATLAB Level 4対応)
+	printf("\n★★★★★★★ MATファイルからの読み込み (MATLAB Level 4)\n");
+	{
+		MatInport MatFile2("save_test.mat");
+		ArcsMat<3,3> Aexp1Load, Yexp2xLoad;
+		ArcsMat<2,3,std::complex<double>> Acmpx2Load;
+
+		// 保存時の変数名を指定し、同じサイズ・要素型の行列に読み込む
+		if(MatFile2.Load("Aexp1", Aexp1Load)){
+			dispf(Aexp1Load, DispFmt);
+		}else{
+			printf("Aexp1の読み込みに失敗しました。\n");
+		}
+		if(MatFile2.Load("Yexp2x", Yexp2xLoad)){
+			dispf(Yexp2xLoad, DispFmt);
+		}else{
+			printf("Yexp2xの読み込みに失敗しました。\n");
+		}
+		if(MatFile2.Load("Acmpx2", Acmpx2Load)){
+			dispf(Acmpx2Load, DispFmt);
+		}else{
+			printf("Acmpx2の読み込みに失敗しました。\n");
+		}
+	}
 
 	// メルセンヌ・ツイスタ乱数生成
 	printf("\n★★★★★★★ メルセンヌ・ツイスタ乱数生成\n");

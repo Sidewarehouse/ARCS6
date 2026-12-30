@@ -23,6 +23,7 @@
 #define ARCSMATRIX
 
 #include <string>
+#include <fstream>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -6062,136 +6063,183 @@ namespace ArcsMatrix {
 			GaussianDist GaussianRandom;	//!< 正規分布
 	};
 
+	//! @brief MATLAB Level 4 数値行列の共通定義
+	namespace MatLevel4 {
+		//! @brief 変数ごとに記録する20バイトのヘッダ
+		struct Header {
+			int32_t Type;         //!< MOPT（数値行列では M*1000 + P*10）
+			int32_t NumOfRows; //!< 行数
+			int32_t NumOfColumn; //!< 列数
+			int32_t HasImag; //!< 虚部の有無（0は実数、1は複素数）
+			int32_t LenOfName;    //!< 終端文字を含むバイト数
+		};
+		static_assert(sizeof(Header) == 20);
+		static_assert(sizeof(double) == 8 && sizeof(float) == 4);
+		inline constexpr int MaxNameLength = 65536; //!< 終端文字を含む変数名の最大バイト数
+		inline constexpr int Bytes[] = {8, 4, 4, 2, 2, 1}; //!< MOPTのPに対応するスカラーのバイト数
+
+	#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+		inline constexpr int Machine = 0; //!< リトルエンディアンのMOPTオフセット
+	#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+		inline constexpr int Machine = 1000; //!< ビッグエンディアンのMOPTオフセット
+	#else
+	#error Unknown byte order
+	#endif
+
+		//! @brief 実部と虚部の読み書きに用いるスカラー型
+		//! @tparam T 行列の要素型
+		template<typename T>
+		using Scalar = std::conditional_t<IsComplex<T>, decltype(std::real(T{})), T>;
+
+		//! @brief MOPTのPを取得する
+		//! @tparam T 行列の要素型
+		//! @return double、float、int32_t、int16_t、uint16_t、uint8_tの順に0～5
+		template<typename T>
+		constexpr int Precision(){
+			using S = Scalar<T>;
+			static_assert(!IsComplex<T> || std::is_floating_point_v<S>, "Unsupported complex MAT type");
+			if constexpr(std::is_same_v<S,double>) return 0;
+			else if constexpr(std::is_same_v<S,float>) return 1;
+			else if constexpr(std::is_same_v<S,int32_t>) return 2;
+			else if constexpr(std::is_same_v<S,int16_t>) return 3;
+			else if constexpr(std::is_same_v<S,uint16_t>) return 4;
+			else if constexpr(std::is_same_v<S,uint8_t>) return 5;
+			else static_assert(!sizeof(T), "Unsupported MAT type");
+		}
+	}
+
 	//! @brief MATファイル保存クラス(MATLAB Level 4対応)
-	//! @tparam 
-	//template <>
 	class MatExport {
-		public:
-			//! @brief コンストラクタ
-			//! @param[in]	FileName	MATファイル名 (拡張子matも含むこと)
-			MatExport(const std::string& FileName)
-				: fp(nullptr), MatFileName(FileName), MatHeader()
-			{
-				fp = std::fopen(FileName.c_str(), "wb");// バイナリ書き込みモードでMATファイルを新規作成
-				arcs_assert(fp != nullptr);				// ファイル作成に失敗した場合
+	public:
+		//! @brief 保存先を開く。既存の内容は消去される。
+		//! @param[in] FileName 拡張子を含むMATファイル名
+		MatExport(const std::string& FileName)
+			: output(FileName, std::ios::binary){
+			arcs_assert(output.is_open());
+		}
+
+		//! @brief 指定した変数名で行列を追記する
+		//! @tparam M 行数
+		//! @tparam N 列数
+		//! @tparam T 要素型
+		//! @param[in] MatName 変数名（ヌル文字を含まない65535バイト以下の文字列）
+		//! @param[in] U 保存する行列
+		//! @details 列優先で実部を保存し、複素数の場合は続けて虚部を保存する。
+		template<size_t M, size_t N, typename T = double>
+		void Save(const std::string& MatName, const ArcsMat<M,N,T>& U){
+			using Scalar = MatLevel4::Scalar<T>;
+			if(MatName.size() >= MatLevel4::MaxNameLength || MatName.find('\0') != std::string::npos){
+				arcs_assert(false);
+				return;
 			}
+			const MatLevel4::Header h{
+				MatLevel4::Machine + 10 * MatLevel4::Precision<T>(), M, N,
+				IsComplex<T>, static_cast<int32_t>(MatName.size()+1)
+			};
+			output.write(reinterpret_cast<const char*>(&h), sizeof h);
+			output.write(MatName.c_str(), h.LenOfName);
 
-			//! @brief ムーブコンストラクタ
-			//! @param[in]	r	演算子右側
-			MatExport(MatExport&& r)
-				: fp(r.fp), MatFileName(r.MatFileName), MatHeader(r.MatHeader)
-			{
-				r.fp = nullptr;	// ムーブ元の所有権を解放
-			}
-
-			//! @brief ムーブ代入演算子
-			//! @param[in]	r	演算子右側
-			MatExport& operator=(MatExport&& r) noexcept {
-				fp = r.fp;		// ムーブ元からムーブ先への所有権の移動
-				r.fp = nullptr;	// ムーブ元の所有権を解放
-				return *this;
-			}
-
-			//! @brief デストラクタ
-			~MatExport(){
-				std::fclose(fp);	// MATファイルを閉じる
-			}
-
-			//! @brief MATファイルへの行列データの書き出し
-			//! @tparam	M, N, T	入力行列の高さ, 幅, 要素の型
-			//! @param[in]	MatName		変数名
-			//! @param[in]	U			入力行列
-			template<size_t M, size_t N, typename T = double>
-			void Save(const std::string& MatName, const ArcsMat<M,N,T> U){
-				// ヘッダの初期化
-				MatHeader.Type = 0000;		// データタイプの初期化
-				MatHeader.NumOfRows = M;	// 行列の縦の長さ
-				MatHeader.NumOfColumn = N;	// 行列の横の長さ
-				MatHeader.LenOfName = MatName.length() + 1;	// 変数名の長さ＋１
-
-				// 処理系のバイトオーダー(エンディアン)によってヘッダの設定を変える
-				#if   __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-					//                MOPT
-					MatHeader.Type += 0000;	// リトルエンディアンの場合(x86系)
-				#elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-					//                MOPT
-					MatHeader.Type += 1000;	// ビッグエンディアンの場合
-				#else
-					static_assert(false);	// エンディアンが不明の場合
-				#endif
-
-				// データ型によってヘッダの設定を変える
-				if constexpr(std::is_same_v<double, T> || std::is_same_v<std::complex<double>, T>){
-					//                MOPT
-					MatHeader.Type += 0000;
-				}else if constexpr(std::is_same_v<float, T> || std::is_same_v<std::complex<float>, T>){
-					//                MOPT
-					MatHeader.Type += 0010;
-				}else if constexpr(std::is_same_v<int32_t, T>){
-					//                MOPT
-					MatHeader.Type += 0020;
-				}else if constexpr(std::is_same_v<int16_t, T>){
-					//                MOPT
-					MatHeader.Type += 0030;
-				}else if constexpr(std::is_same_v<uint16_t, T>){
-					//                MOPT
-					MatHeader.Type += 0040;
-				}else if constexpr(std::is_same_v<uint8_t, T>){
-					//                MOPT
-					MatHeader.Type += 0050;
-				}else{
-					arcs_assert(false);	// ここには来ない
-				}
-
-				// 複素数型か実数型でヘッダの設定を変える
-				if constexpr(ArcsMatrix::IsComplex<T>){
-					MatHeader.HasImag = 1;
-				}else{
-					MatHeader.HasImag = 0;
-				}
-
-				// MATファイルにヘッダ部分を書き出す
-				std::fwrite(&MatHeader, sizeof(MatHeader), 1, fp);						// ヘッダ書き出し
-				std::fwrite(MatName.c_str(), sizeof(char), MatHeader.LenOfName, fp);	// 変数名書き出し
-
-				// 複素数型か実数型で書き出し動作を変える
-				if constexpr(ArcsMatrix::IsComplex<T>){
-					// 複素数型の場合
-					const ArcsMat<M*N,1,T> vecU  = ArcsMat<M,N,T>::vec(U);	// 縦ベクトル化
-					const auto RealU = ArcsMat<M*N,1,T>::real(vecU);		// 実数部を抽出
-					const auto ImagU = ArcsMat<M*N,1,T>::imag(vecU);		// 虚数部を抽出
-					const std::array<std::array<double, M*N>, 1> MatReal = RealU.GetData();	// 実数部を1次元配列へ格納
-					const std::array<std::array<double, M*N>, 1> MatImag = ImagU.GetData();	// 虚数部を1次元配列へ格納
-					std::fwrite(MatReal.at(0).data(), sizeof(double), M*N, fp);				// 行列の実数部要素書き出し
-					std::fwrite(MatImag.at(0).data(), sizeof(double), M*N, fp);				// 行列の虚数部要素書き出し
-				}else{
-					// 実数型の場合
-					const std::array<std::array<T, M*N>, 1> MatData = (ArcsMat<M,N,T>::vec(U)).GetData();	// 縦ベクトル化して1次元配列へ格納
-					std::fwrite(MatData.at(0).data(), sizeof(T), M*N, fp);									// 行列要素書き出し
+			// 列優先で実部全体、虚部全体の順に保存する
+			std::array<Scalar,M> column;
+			for(int part = 0; part <= h.HasImag; ++part){
+				for(size_t j = 1; j <= N; ++j){
+					for(size_t i = 1; i <= M; ++i){
+						if constexpr(IsComplex<T>){
+							column[i-1] = part == 0 ? U(i,j).real() : U(i,j).imag();
+						}else{
+							column[i-1] = U(i,j);
+						}
+					}
+					output.write(reinterpret_cast<const char*>(column.data()), sizeof(Scalar)*M);
 				}
 			}
+			arcs_assert(output.good());
+		}
 
-		private:
-			MatExport(const MatExport&) = delete;					//!< コピーコンストラクタ使用禁止
-			const MatExport& operator=(const MatExport&) = delete;	//!< コピー代入演算子使用禁止
+	private:
+		std::ofstream output; //!< 出力ストリーム
+	};
 
-			FILE* fp;					//!< ファイルポインタ
-			std::string MatFileName;	//!< MATファイル名
-			
-			//!@brief ヘッダデータの定義
-			struct {
-				// M = 0 リトルエンディアン, M = 1 ビッグエンディアン
-				// O = 0 予約、常にゼロ
-				// P = 0 double, P = 1 single, P = 2 int32_t, P = 3 int16_t, P = 4 uint16_t, P = 5 uint8_t 
-				// T = 0 Numeric, T = 1 Text, T = 2 Sparse
-				//                     MOPT
-				uint32_t Type		 = 0000;	// データタイプの設定
-				uint32_t NumOfRows	 = 1;		// 行数M
-				uint32_t NumOfColumn = 1;		// 列数N
-				uint32_t HasImag	 = 0;		// = 0 実数データ, = 1 複素数データ
-				uint32_t LenOfName	 = 0;		// 変数名の長さ＋１
-			} MatHeader;
+	//! @brief MATLAB Level 4 数値行列の読み込み（同一バイトオーダー限定）
+	class MatInport {
+	public:
+		//! @brief 読み込み元を開く
+		//! @param[in] file 拡張子を含むMATファイル名
+		//! @note ファイルを開けなかった場合、Load()はfalseを返す。
+		explicit MatInport(const std::string& file)
+			: input(file, std::ios::binary) {}
 
+		//! @brief ファイル先頭から検索し、指定した名前の最初の行列を読み込む
+		//! @tparam M 行数
+		//! @tparam N 列数
+		//! @tparam T 要素型
+		//! @param[in] name 検索する変数名
+		//! @param[out] out 読み込み先の行列。失敗時は変更しない。
+		//! @retval true 行数、列数、要素型が一致し、全要素を読み込めた場合
+		//! @retval false 変数がない場合、サイズや型が異なる場合、未対応形式または読み込みエラーの場合
+		template<size_t M, size_t N, typename T = double>
+		[[nodiscard]] bool Load(const std::string& name, ArcsMat<M,N,T>& out) {
+			if (!input.is_open()) return false;
+			input.clear();
+			if (!input.seekg(0)) return false;
+
+			constexpr bool complex = ArcsMatrix::IsComplex<T>;
+			using Scalar = MatLevel4::Scalar<T>;
+			constexpr int precision = MatLevel4::Precision<T>();
+
+			for (;;) {
+				MatLevel4::Header h;
+				if (!input.read(reinterpret_cast<char*>(&h), sizeof h)) return false;
+				const auto& [type, rows, cols, imag, len] = h;
+				if (rows < 0 || cols < 0 || (imag != 0 && imag != 1) ||
+					len < 1 || len > MatLevel4::MaxNameLength) return false;
+
+				constexpr int machine = MatLevel4::Machine;
+				if (type < machine || type > machine + 50 ||
+					(type-machine)%10 != 0) return false;
+				const int p = (type-machine)/10;
+				std::string key(len, '\0');
+				if (!input.read(key.data(), len) || key.back() != '\0') return false;
+				key.pop_back();
+
+				if (key != name) {
+					const auto unit = MatLevel4::Bytes[p] * (1+imag);
+					const auto count = int64_t(rows)*cols;
+					if (count > std::numeric_limits<std::streamoff>::max()/unit ||
+						!input.seekg(count*unit, std::ios::cur)) return false;
+					continue;
+				}
+				if (rows != M || cols != N || imag != complex || p != precision)
+					return false;
+
+				ArcsMat<M,N,T> tmp{};
+				// ファイル上では列優先で実部全体、虚部全体の順。
+				for (int part = 0; part <= imag; ++part) {
+					for (size_t j = 1; j <= N; ++j) {
+						for (size_t i = 1; i <= M; ++i) {
+							Scalar x{};
+							if (!Read(x)) return false;
+							if constexpr (complex) {
+								if (part == 0) tmp(i,j).real(x);
+								else tmp(i,j).imag(x);
+							} else tmp(i,j) = x;
+						}
+					}
+				}
+				out = tmp;
+				return true;
+			}
+		}
+
+	private:
+		//! @brief 現在位置からスカラー値を1個読み込む
+		//! @tparam S ファイル上のスカラー型
+		//! @param[out] x 読み込んだ値
+		//! @return 読み込みに成功した場合はtrue
+		template<typename S> bool Read(S& x) {
+			return bool(input.read(reinterpret_cast<char*>(&x), sizeof x));
+		}
+		std::ifstream input; //!< 入力ストリーム
 	};
 }
 
