@@ -2,11 +2,7 @@
 //! @brief ArcsMatrix: 行列演算クラス
 //!
 //! ArcsMat: 行列に関係する様々な演算を実行するクラス
-//! ・スタック領域なのでかなり高速の行列演算が可能
-//!
-//! ArcsVarMat: 可変サイズの行列に関係する簡単な演算を実行するクラス
-//! ・ArcsMatのヒープ領域版
-//! ・ヒープ領域を使うためArcsMatに比べて低速
+//! ・スタック領域限定のためかなり高速な行列演算が可能
 //!
 //! @date 2026/12/29
 //! @author Yokokura, Yuki
@@ -29,6 +25,9 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <utility>
+#include <cstdlib>
+#include <initializer_list>
 #include <cmath>
 #include <cassert>
 #include <array>
@@ -143,164 +142,137 @@ namespace ArcsMatrix {
 	}
 }
 
-//! @brief ARCS-Matrix 行列演算クラス
+//! @brief ArcsMatrix: 行列演算クラス
 //! @tparam M	行列の高さ
 //! @tparam	N	行列の幅
 //! @tparam T	データ型(デフォルトはdouble型)
 template <size_t M, size_t N, typename T = double>
 class ArcsMat {
+	static_assert(M != 0 && N != 0, "ArcsMat: Size Zero Error");
+	static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");
+
+	//! @brief 初期値と異型行列の要素を変換する。虚部を失う変換は禁止。
+	//! @tparam R 変換元の要素型
+	//! @param[in] value 変換する値
+	//! @return 型Tに変換した値
+	template<typename R>
+	static constexpr T ConvertElement(const R& value) noexcept {
+		static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");
+		if constexpr(ArcsMatrix::IsComplex<R> && ArcsMatrix::IsComplex<T>){
+			using V = typename T::value_type;
+			return T(static_cast<V>(value.real()), static_cast<V>(value.imag()));
+		}else if constexpr(ArcsMatrix::IsComplex<R>){
+			static_assert(ArcsMatrix::IsComplex<T>, "ArcsMat: Complex to real conversion is not allowed");
+			return T{};
+		}else{
+			return static_cast<T>(value);
+		}
+	}
+
+	//! @brief サイズを検査し、異型行列を要素ごとに変換する
+	//! @tparam P 変換元の行列の高さ
+	//! @tparam Q 変換元の行列の幅
+	//! @tparam R 変換元の行列の要素型
+	//! @param[in] right 右辺の行列
+	template<size_t P, size_t Q, typename R>
+	constexpr void CopyElements(const ArcsMat<P,Q,R>& right) noexcept {
+		static_assert(M == P && N == Q, "ArcsMat: Size Error");
+		const auto& src = right.ReadOnlyRef();
+		for(size_t i = 0; i < N; ++i){
+			for(size_t j = 0; j < M; ++j) Data[i][j] = ConvertElement(src[i][j]);
+		}
+	}
+
 	public:
-		//! @brief コンストラクタ
+		//! @brief 零行列を生成する
 		constexpr ArcsMat(void) noexcept
-			: Nindex(0), Mindex(0), Status(ArcsMatrix::MatStatus::AMT_NA), Data({0})
-		{
-			static_assert(N != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(M != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
+			: Nindex(0), Mindex(0), Status(ArcsMatrix::MatStatus::AMT_NA), Data{} {}
 
-			FillAll(0);				// すべての要素を零で初期化
-		}
-		
-		//! @brief コンストラクタ(任意初期値版)
-		//! @tparam	R	演算子右側の要素の型
-		//! @param[in]	InitValue	行列要素の初期値
+		//! @brief 全要素を指定した値で初期化する
+		//! @tparam R 初期値の型
+		//! @param[in] InitValue 全要素に設定する初期値
 		template<typename R>
-		constexpr explicit ArcsMat(const R InitValue) noexcept
-			: Nindex(0), Mindex(0), Status(ArcsMatrix::MatStatus::AMT_NA), Data({0})
-		{
-			static_assert(N != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(M != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-
-			FillAll(static_cast<T>(InitValue));			// すべての要素を指定した値で初期化
+		constexpr explicit ArcsMat(const R InitValue) noexcept : ArcsMat() {
+			FillAll(ConvertElement(InitValue));
 		}
-		
-		//! @brief コンストラクタ(初期化リスト版)
-		//! @tparam	R	演算子右側の要素の型
-		//! @param[in]	InitList	初期化リスト
-		//template<typename R = T>
-		constexpr ArcsMat(const std::initializer_list<T> InitList) noexcept
-			: Nindex(0), Mindex(0), Status(ArcsMatrix::MatStatus::AMT_NA), Data({0})
-		{
-			static_assert(N != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(M != 0, "ArcsMat: Size Zero Error");	// サイズゼロの行列は禁止
-			static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			//static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
 
-			const T* ListVal = InitList.begin();		// 初期化リストの最初のポインタ位置
-			size_t Ni = 0;				// 横方向カウンタ
-			size_t Mi = 0;				// 縦方向カウンタ
-			for(size_t i = 0; i < InitList.size(); ++i){
-				// 初期化リストを順番に読み込んでいく
-				arcs_assert(Ni < N);	// 横方向カウンタが行の長さ以内かチェック
-				arcs_assert(Mi < M);	// 縦方向カウンタが列の高さ以内かチェック
-				Data[Ni][Mi] = static_cast<T>(ListVal[i]);	// キャストしてから行列の要素を埋める
-				Ni++;					// 横方向カウンタをカウントアップ
-				if(Ni == N){			// 横方向カウンタが最後まで行き着いたら，
-					Ni = 0;				// 横方向カウンタを零に戻して，
-					Mi++;				// その代わりに，縦方向カウンタをカウントアップ
-				}
+		//! @brief 行ごとに並べた値で初期化する。不足分は零とする。
+		//! @param[in] InitList 行ごとに並べた初期値のリスト
+		//! @note 全要素指定時はメモリ上で連続する列方向（縦方向）に書き込む。
+		//! @warning 要素数が M*N を超える場合はプログラムを停止する。
+		constexpr ArcsMat(std::initializer_list<T> InitList) noexcept : ArcsMat() {
+			if(InitList.size() > M*N){
+				arcs_assert(InitList.size() <= M*N);
+				std::abort();
 			}
-		}
-		
-		//! @brief コピーコンストラクタ
-		//! @param[in]	right	演算子右側
-		constexpr ArcsMat(const ArcsMat<M,N,T>& right) noexcept
-			: Nindex(0), Mindex(0), Status(right.GetStatus()), Data(right.GetData())
-		{
-			static_assert(ArcsMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			// メンバを取り込む以外の処理は無し
-		}
-		
-		//! @brief コピーコンストラクタ(サイズもしくは型が違う行列の場合の定義)
-		//! @tparam	P, Q, R	演算子右側の行列の高さ, 幅, 要素の型
-		//! @param[in]	right	演算子右側
-		template<size_t P, size_t Q, typename R = double>
-		constexpr ArcsMat(const ArcsMat<P,Q,R>& right) noexcept
-			: Nindex(0), Mindex(0), Status(right.GetStatus()), Data()
-		{
-			static_assert(M == P, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(N == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-
-			// 型の種類によってキャスト処理を変更
-			if constexpr(ArcsMatrix::IsIntFloat<R> && ArcsMatrix::IsIntFloat<T>){
-				// 「整数・浮動小数点型 → 整数・浮動小数点型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
-			}else if constexpr(ArcsMatrix::IsIntFloat<R> && ArcsMatrix::IsComplex<T>){
-				// 「整数・浮動小数点型 → 複素数型」のキャスト処理
-				const std::array<std::array<R, M>, N>& RightData = right.ReadOnlyRef();
+			if(InitList.size() == M*N){
+				const T* ListVal = InitList.begin();
 				for(size_t i = 0; i < N; ++i){
-					for(size_t j = 0; j < M; ++j) Data[i][j].real(RightData[i][j]);
+					for(size_t j = 0; j < M; ++j){
+						Data[i][j] = ListVal[j*N + i];
+					}
 				}
-			}else if constexpr(ArcsMatrix::IsComplex<R> && ArcsMatrix::IsComplex<T>){
-				// 「複素数型 → 複素数型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
 			}else{
-				// キャスト不能の場合の処理
-				arcs_assert(false);	// 変換不能、もしここに来たら問答無用でAssertion Failed
+				// 部分指定時は指定された要素のみを書き込む
+				size_t k = 0;
+				for(const auto& value : InitList){
+					Data[k % N][k / N] = value;
+					++k;
+				}
 			}
 		}
-		
-		//! @brief 行列コピー代入演算子(サイズと型が同じ同士の行列の場合)
-		//! @param[in] right 演算子の右側
-		//! @return 結果
-		constexpr ArcsMat<M,N,T>& operator=(const ArcsMat<M,N,T>& right) noexcept {
-			for(size_t i = 1; i <= N; ++i){
-				for(size_t j = 1; j <= M; ++j) (*this)(j,i) = right(j,i);
-				// 上記は次とほぼ同等→ this->Data[i][j] = right.Data[i][j];
-			}
-			return (*this);
+
+		//! @brief コピーコンストラクタ
+		//! @param[in] right 右辺の行列
+		constexpr ArcsMat(const ArcsMat& right) noexcept
+			: Nindex(0), Mindex(0), Status(right.Status), Data(right.Data) {}
+
+		//! @brief 異型行列の変換コンストラクタ（右辺値も受け取る）
+		//! @tparam P 変換元の行列の高さ
+		//! @tparam Q 変換元の行列の幅
+		//! @tparam R 変換元の行列の要素型
+		//! @param[in] right 右辺の行列
+		template<size_t P, size_t Q, typename R>
+		constexpr ArcsMat(const ArcsMat<P,Q,R>& right) noexcept
+			: Nindex(0), Mindex(0), Status(right.GetStatus()), Data{} {
+			CopyElements(right);
 		}
-		
-		//! @brief 行列コピー代入演算子(サイズと型が違う行列の場合, エラー検出用の定義)
-		//! @tparam	P, Q, R	演算子右側の行列の高さ, 幅, 要素の型
-		//! @param[in] right 演算子の右側
-		//! @return 結果
-		template<size_t P, size_t Q, typename R = double>
-		constexpr ArcsMat<M,N,T>& operator=(const ArcsMat<P,Q,R>& right) noexcept {
-			static_assert(M == P, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(N == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(false);	// もしここに来たら問答無用でAssertion Failed
-			return (*this);
+
+		//! @brief 行列コピー代入演算子
+		//! @param[in] right 右辺の行列
+		//! @return 代入後の自分自身への参照
+		constexpr ArcsMat& operator=(const ArcsMat& right) noexcept {
+			Status = right.Status;
+			Data = right.Data;
+			return *this;
 		}
-		
+
+		//! @brief 異型行列の代入演算子
+		//! @tparam P 変換元の行列の高さ
+		//! @tparam Q 変換元の行列の幅
+		//! @tparam R 変換元の行列の要素型
+		//! @param[in] right 右辺の行列
+		//! @return 代入後の自分自身への参照
+		template<size_t P, size_t Q, typename R>
+		constexpr ArcsMat& operator=(const ArcsMat<P,Q,R>& right) noexcept {
+			Status = right.GetStatus();
+			CopyElements(right);
+			return *this;
+		}
+
 		//! @brief ムーブコンストラクタ
-		//! @param[in]	right	演算子右側
-		constexpr ArcsMat(ArcsMat<M,N,T>&& right) noexcept
-			: Nindex(), Mindex(0), Status(right.GetStatus()), Data(right.GetData())
-		{
-			// メンバを取り込む以外の処理は無し
-		}
-		
-		//! @brief ムーブコンストラクタ(サイズと型が違う行列の場合, エラー検出用の定義)
-		//! @tparam	P, Q, R	演算子右側の行列の高さ, 幅, 要素の型
-		//! @param[in]	right	演算子右側
-		template<size_t P, size_t Q, typename R = double>
-		constexpr ArcsMat(ArcsMat<P,Q,R>&& right) noexcept
-			: Nindex(0), Mindex(0), Status(right.GetStatus()), Data(right.GetData())
-		{
-			static_assert(M == P, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(N == Q, "ArcsMat: Size Error");	// 行列のサイズチェック
-			static_assert(ArcsMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(false);	// もしここに来たら問答無用でAssertion Failed
-		}
+		//! @param[in] right 右辺の行列
+		constexpr ArcsMat(ArcsMat&& right) noexcept
+			: Nindex(0), Mindex(0), Status(right.Status), Data(std::move(right.Data)) {}
 
-		//! @brief 行列ムーブ代入演算子(サイズと型が同じ同士の行列の場合) [未実装]
-		//! @param[in]	r	演算子右側
-		//constexpr ArcsMat<M,N,T>& operator=(ArcsMat<M,N,T>&& right) noexcept {
-		//	return *this;
-		//}
-
-		//! @brief 行列ムーブ代入演算子(サイズと型が違う行列の場合, エラー検出用の定義) [未実装]
-		//! @tparam	P, Q, R	演算子右側の行列の高さ, 幅, 要素の型
-		//! @param[in]	r	演算子右側
-		//template<size_t P, size_t Q, typename R = double>
-		//constexpr ArcsMat<M,N,T>& operator=(ArcsMat<P,Q,R>&& right) noexcept {
-		//	return *this;
-		//}
+		//! @brief 行列ムーブ代入演算子
+		//! @param[in] right 右辺の行列
+		//! @return 代入後の自分自身への参照
+		constexpr ArcsMat& operator=(ArcsMat&& right) noexcept {
+			Status = right.Status;
+			Data = std::move(right.Data);
+			return *this;
+		}
 		
 		//! @brief 縦ベクトル添字演算子(縦ベクトルのm番目の要素の値を返す。x = A(m,1)と同じ意味)
 		//!        備考：ArcsMatは縦ベクトル優先なので、横ベクトル添字演算子は無い。

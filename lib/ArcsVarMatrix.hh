@@ -1,6 +1,9 @@
 //! @file ArcsVarMatrix.hh
-//! @brief ARCS-Variable-Matrix 可変行列演算クラス
+//! @brief ArcsVarMatrix: 可変行列演算クラス
 //!
+//! ArcsVarMat: 可変サイズの行列に関係する簡単な演算を実行するクラス
+//! ・ArcsMatのヒープ領域版
+//! ・ヒープ領域を使うためArcsMatに比べて低速
 //!
 //! @date 2026/12/30
 //! @author Yokokura, Yuki
@@ -54,7 +57,7 @@ namespace ArcsVarMatrix {
 	template<typename TT> inline constexpr bool IsApplicable = IsIntFloatV<TT>::value | IsComplexV<TT>::value;
 }
 
-//! @brief ARCS-Variable-Matrix 可変行列演算クラス
+//! @brief ArcsVarMatrix: 可変行列演算クラス
 //! @tparam T	データ型(デフォルトはdouble型)
 template <typename T = double>
 class ArcsVarMat {
