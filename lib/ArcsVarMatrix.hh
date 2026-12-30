@@ -21,6 +21,12 @@
 #include <vector>
 #include <complex>
 #include <cstdint>
+#include <algorithm>
+#include <cstdlib>
+#include <initializer_list>
+#include <limits>
+#include <type_traits>
+#include <utility>
 
 // ARCS組込み用マクロ
 #ifdef ARCS_IN
@@ -31,7 +37,6 @@
 	#define arcs_assert(a) (assert(a))
 #endif
 
-#include "ArcsVarMatrix.hh"
 #include "ArcsMatrix.hh"
 
 // ARCS名前空間
@@ -61,6 +66,7 @@ namespace ArcsVarMatrix {
 //! @tparam T	データ型(デフォルトはdouble型)
 template <typename T = double>
 class ArcsVarMat {
+	static_assert(ArcsVarMatrix::IsApplicable<T>, "ArcsVarMat: Type Error");
 	private:
 		// 非公開版基本定数
 		static constexpr size_t ITERATION_MAX = 10000;	//!< 反復計算の最大値
@@ -68,7 +74,7 @@ class ArcsVarMat {
 
 		// 内部処理用
 		size_t M;		//!< 高さ(行数)
-		size_t N;		//!< 縦幅(列数)
+		size_t N;		//!< 横幅(列数)
 		size_t Mindex;	//!< 縦方向カウンタ
 		size_t Nindex;	//!< 横方向カウンタ
 
@@ -76,184 +82,126 @@ class ArcsVarMat {
 		// ArcsVarMatは行列の縦方向にメモリアドレスが連続しているので、縦ベクトル優先。
 		std::vector<std::vector<T>> Data;	//!< データ格納用変数 配列要素の順番は Data[N列(横方向)][M行(縦方向)]
 		
+		//! @brief 同サイズの異型行列を列ごとに変換する
+		//! @tparam R 変換元の要素型
+		//! @param[in] right 変換元の行列
+		template<typename R>
+		constexpr void CopyElements(const ArcsVarMat<R>& right){
+			static_assert(!ArcsVarMatrix::IsComplex<R> || ArcsVarMatrix::IsComplex<T>,
+				"ArcsVarMat: Complex to real conversion is not allowed");
+			const auto& src = right.ReadOnlyRef();
+			for(size_t i = 0; i < N; ++i){
+				for(size_t j = 0; j < M; ++j){
+					if constexpr(ArcsVarMatrix::IsComplex<R>){
+						if constexpr(ArcsVarMatrix::IsComplex<T>){
+							using V = typename T::value_type;
+							Data[i][j] = T(static_cast<V>(src[i][j].real()), static_cast<V>(src[i][j].imag()));
+						}
+					}else{
+						Data[i][j] = static_cast<T>(src[i][j]);
+					}
+				}
+			}
+		}
+
+		//! @brief ムーブ元を再代入またはResize可能な空状態にする
+		constexpr void ResetAfterMove() noexcept {
+			Data.clear();
+			M = N = Mindex = Nindex = 0;
+		}
+
 	public:
-		//! @brief コンストラクタ
-		//! @param	m	行列の高さ
-		//! @param	n	行列の幅
-		constexpr ArcsVarMat(const size_t m = 1, const size_t n = 1) noexcept
-			: M(m), N(n), Mindex(0), Nindex(0), Data({0})
-		{
-			static_assert(ArcsVarMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(m != 0);	// サイズゼロの行列は禁止
-			arcs_assert(n != 0);	// サイズゼロの行列は禁止
-
-			Resize(M, N);	// サイズを指定
-			FillAll(0);		// すべての要素を零で初期化
+		//! @brief コンストラクタ（零行列）
+		//! @param[in] m 行列の高さ
+		//! @param[in] n 行列の幅
+		constexpr ArcsVarMat(const size_t m = 1, const size_t n = 1)
+			: M(0), N(0), Mindex(0), Nindex(0), Data{} {
+			Resize(m, n);
 		}
 
-		//! @brief コンストラクタ(初期化リスト版)
-		//! @param[in]	InitList	初期化リスト
-		constexpr ArcsVarMat(const size_t m, const size_t n, const std::initializer_list<T> InitList) noexcept
-			: M(m), N(n), Mindex(0), Nindex(0), Data({0})
-		{
-			static_assert(ArcsVarMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(N != 0);	// サイズゼロの行列は禁止
-			arcs_assert(M != 0);	// サイズゼロの行列は禁止
-
-			Resize(M, N);			// サイズを指定
-
-			const T* ListVal = InitList.begin();		// 初期化リストの最初のポインタ位置
-			size_t Ni = 0;				// 横方向カウンタ
-			size_t Mi = 0;				// 縦方向カウンタ
-			for(size_t i = 0; i < InitList.size(); ++i){
-				// 初期化リストを順番に読み込んでいく
-				arcs_assert(Ni < N);	// 横方向カウンタが行の長さ以内かチェック
-				arcs_assert(Mi < M);	// 縦方向カウンタが列の高さ以内かチェック
-				Data[Ni][Mi] = static_cast<T>(ListVal[i]);	// キャストしてから行列の要素を埋める
-				Ni++;					// 横方向カウンタをカウントアップ
-				if(Ni == N){			// 横方向カウンタが最後まで行き着いたら，
-					Ni = 0;				// 横方向カウンタを零に戻して，
-					Mi++;				// その代わりに，縦方向カウンタをカウントアップ
-				}
+		//! @brief コンストラクタ（初期化リスト版）
+		//! @param[in] m 行列の高さ
+		//! @param[in] n 行列の幅
+		//! @param[in] InitList 行ごとに並べた初期値のリスト
+		//! @note 全要素指定時は列方向に書き込む。不足分は零とする。
+		//! @warning 要素数が M*N を超える場合はプログラムを停止する。
+		constexpr ArcsVarMat(const size_t m, const size_t n, std::initializer_list<T> InitList)
+			: ArcsVarMat(m, n) {
+			if(InitList.size() > M*N){
+				arcs_assert(InitList.size() <= M*N);
+				std::abort();
 			}
-		}
-
-		//! @brief コピーコンストラクタ(型が同じ行列の場合の定義)
-		//! @param[in]	right	演算子右側
-		constexpr ArcsVarMat(const ArcsVarMat<T>& right) noexcept
-			: M(1), N(1), Mindex(0), Nindex(0), Data({0})
-		{
-			static_assert(ArcsVarMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-
-			// メンバを取り込む処理
-			Resize(right.M, right.N);
-			Data = right.Data;
-		}
-
-		//! @brief コピーコンストラクタ(型が違う行列の場合の定義)
-		//! @tparam	R	演算子右側の行列の要素の型
-		//! @param[in]	right	演算子右側
-		template<typename R = double>
-		constexpr ArcsVarMat(const ArcsVarMat<R>& right) noexcept
-			: M(1), N(1), Mindex(0), Nindex(0), Data({0})
-		{
-			static_assert(ArcsVarMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(M == right.M);	// 行列のサイズチェック
-			arcs_assert(N == right.N);	// 行列のサイズチェック
-
-			// メンバを取り込む処理
-			Resize(right.M, right.N);
-			
-			// 型の種類によってキャスト処理を変更
-			if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsIntFloat<T>){
-				// 「整数・浮動小数点型 → 整数・浮動小数点型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
-			}else if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「整数・浮動小数点型 → 複素数型」のキャスト処理
-				arcs_assert(false);	// 未実装
-				const std::vector<std::vector<R>>& RightData = right.ReadOnlyRef();
+			if(InitList.size() == M*N){
+				const T* ListVal = InitList.begin();
 				for(size_t i = 0; i < N; ++i){
-					//for(size_t j = 0; j < M; ++j) Data[i][j].real(RightData[i][j]);	// 未実装
+					for(size_t j = 0; j < M; ++j) Data[i][j] = ListVal[j*N + i];
 				}
-			}else if constexpr(ArcsVarMatrix::IsComplex<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「複素数型 → 複素数型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
 			}else{
-				// キャスト不能の場合の処理
-				arcs_assert(false);	// 変換不能、もしここに来たら問答無用でAssertion Failed
+				size_t Ni = 0, Mi = 0;
+				for(const auto& value : InitList){
+					Data[Ni][Mi] = value;
+					if(++Ni == N){
+						Ni = 0;
+						++Mi;
+					}
+				}
 			}
 		}
-		
+
+		//! @brief コピーコンストラクタ（同型）
+		//! @param[in] right コピー元の行列
+		constexpr ArcsVarMat(const ArcsVarMat& right)
+			: M(right.M), N(right.N), Mindex(0), Nindex(0), Data(right.Data) {}
+
+		//! @brief 異型行列の変換コンストラクタ（右辺値も受け取る）
+		//! @tparam R 変換元の行列の要素型
+		//! @param[in] right 変換元の行列
+		template<typename R>
+		constexpr ArcsVarMat(const ArcsVarMat<R>& right)
+			: M(0), N(0), Mindex(0), Nindex(0), Data{} {
+			if(right.GetHeight() != 0) Resize(right.GetHeight(), right.GetWidth());
+			CopyElements(right);
+		}
+
 		//! @brief ムーブコンストラクタ
-		//! @param[in]	right	演算子右側
-		constexpr ArcsVarMat(ArcsVarMat<T>&& right) noexcept
-			: M(right.M), N(right.N), Mindex(0), Nindex(0), Data(right.Data)
-		{
-			// メンバを取り込む以外の処理は無し
-		}
-		
-		//! @brief ムーブコンストラクタ(型が違う行列の場合の定義)
-		//! @tparam	R	演算子右側の行列要素の型
-		//! @param[in]	right	演算子右側
-		template<typename R = double>
-		constexpr ArcsVarMat(ArcsVarMat<R>&& right) noexcept
-			: M(right.M), N(right.N), Mindex(0), Nindex(0), Data(right.Data)
-		{
-			static_assert(ArcsVarMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(M == right.M);	// 行列のサイズチェック
-			arcs_assert(N == right.N);	// 行列のサイズチェック
-
-			// メンバを取り込む処理
-			Resize(right.M, right.N);
-			
-			// 型の種類によってキャスト処理を変更
-			if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsIntFloat<T>){
-				// 「整数・浮動小数点型 → 整数・浮動小数点型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
-			}else if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「整数・浮動小数点型 → 複素数型」のキャスト処理
-				arcs_assert(false);	// 未実装
-				const std::vector<std::vector<R>>& RightData = right.ReadOnlyRef();
-				for(size_t i = 0; i < N; ++i){
-					//for(size_t j = 0; j < M; ++j) Data[i][j].real(RightData[i][j]);	// 未実装
-				}
-			}else if constexpr(ArcsVarMatrix::IsComplex<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「複素数型 → 複素数型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
-			}else{
-				// キャスト不能の場合の処理
-				arcs_assert(false);	// 変換不能、もしここに来たら問答無用でAssertion Failed
-			}
+		//! @param[in,out] right ムーブ元の行列（移動後は空状態）
+		constexpr ArcsVarMat(ArcsVarMat&& right) noexcept
+			: M(right.M), N(right.N), Mindex(0), Nindex(0), Data(std::move(right.Data)) {
+			right.ResetAfterMove();
 		}
 
-		//! @brief 行列コピー代入演算子(サイズと型が同じ同士の行列の場合)
-		//! @param[in] right 演算子の右側
-		//! @return 結果
-		constexpr ArcsVarMat<T>& operator=(const ArcsVarMat<T>& right) noexcept {
-			static_assert(ArcsVarMatrix::IsApplicable<T>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(M == right.M);	// 行列のサイズチェック
-			arcs_assert(N == right.N);	// 行列のサイズチェック
-			//for(size_t i = 1; i <= N; ++i){
-			//	for(size_t j = 1; j <= M; ++j) (*this)(j,i) = right(j,i);
-				// 上記は次とほぼ同等→ this->Data[i][j] = right.Data[i][j];
-			//}
+		//! @brief 行列コピー代入演算子（同型）。サイズを右辺に合わせる。
+		//! @param[in] right コピー元の行列
+		//! @return 代入後の自分自身への参照
+		constexpr ArcsVarMat& operator=(const ArcsVarMat& right){
+			if(this == &right) return *this;
+			if(M != right.M || N != right.N) return *this = ArcsVarMat(right);
 			Data = right.Data;
-			return (*this);
+			return *this;
 		}
-		
-		//! @brief 行列コピー代入演算子(型が違う行列の場合の定義)
-		//! @tparam	R	演算子右側の行列要素の型
-		//! @param[in] right 演算子の右側
-		//! @return 結果
-		template<typename R = double>
-		constexpr ArcsVarMat<T>& operator=(const ArcsVarMat<R>& right) noexcept {
-			static_assert(ArcsVarMatrix::IsApplicable<R>, "ArcsMat: Type Error");	// 対応可能型チェック
-			arcs_assert(M == right.GetHeight());	// 行列のサイズチェック
-			arcs_assert(N == right.GetWidth());		// 行列のサイズチェック
 
-			// 型の種類によってキャスト処理を変更
-			if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsIntFloat<T>){
-				// 「整数・浮動小数点型 → 整数・浮動小数点型」のキャスト処理
-				const std::vector<std::vector<R>>& RightData = right.ReadOnlyRef();
-				for(size_t i = 0; i < N; ++i){
-					for(size_t j = 0; j < M; ++j) Data[i][j] = static_cast<T>(RightData[i][j]);
-				}
-			}else if constexpr(ArcsVarMatrix::IsIntFloat<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「整数・浮動小数点型 → 複素数型」のキャスト処理
-				arcs_assert(false);	// 未実装
-				const std::vector<std::vector<R>>& RightData = right.ReadOnlyRef();
-				for(size_t i = 0; i < N; ++i){
-					//for(size_t j = 0; j < M; ++j) Data[i][j].real(RightData[i][j]);	// 未実装
-				}
-			}else if constexpr(ArcsVarMatrix::IsComplex<R> && ArcsVarMatrix::IsComplex<T>){
-				// 「複素数型 → 複素数型」のキャスト処理
-				Data = static_cast<T>(right.GetData());
-			}else{
-				// キャスト不能の場合の処理
-				arcs_assert(false);	// 変換不能、もしここに来たら問答無用でAssertion Failed
-			}
-			
-			return (*this);
+		//! @brief 行列コピー代入演算子（異型）。サイズを右辺に合わせる。
+		//! @tparam R 変換元の行列の要素型
+		//! @param[in] right 変換元の行列
+		//! @return 代入後の自分自身への参照
+		template<typename R>
+		constexpr ArcsVarMat& operator=(const ArcsVarMat<R>& right){
+			if(M != right.GetHeight() || N != right.GetWidth()) return *this = ArcsVarMat(right);
+			CopyElements(right);
+			return *this;
+		}
+
+		//! @brief 行列ムーブ代入演算子。サイズを右辺に合わせる。
+		//! @param[in,out] right ムーブ元の行列（自己代入を除き移動後は空状態）
+		//! @return 代入後の自分自身への参照
+		constexpr ArcsVarMat& operator=(ArcsVarMat&& right) noexcept {
+			if(this == &right) return *this;
+			Data = std::move(right.Data);
+			M = right.M;
+			N = right.N;
+			Mindex = Nindex = 0;
+			right.ResetAfterMove();
+			return *this;
 		}
 
 		//! @brief 縦ベクトル添字演算子(縦ベクトルのm番目の要素の値を返す。x = A(m,1)と同じ意味)
@@ -342,13 +290,25 @@ class ArcsVarMat {
 		//! @brief 行列サイズを変更する関数
 		//! @param	m	行列の高さ
 		//! @param	n	行列の幅
+		//! @note 変更前後の共通部分を保持し、新しい要素は零で初期化する。
+		//! @warning サイズが零の場合や要素数がsize_tの範囲を超える場合は停止する。
 		constexpr void Resize(const size_t m, const size_t n){
+			if(m == 0 || n == 0 || m > std::numeric_limits<size_t>::max()/n){
+				arcs_assert(false);
+				std::abort();
+			}
+			if(M == m && N == n) return;
+
+			// 全列の確保が成功するまで元の行列を保持する
+			std::vector<std::vector<T>> next(n);
+			for(size_t i = 0; i < n; ++i){
+				next[i].resize(m);
+				if(i < N) std::copy_n(Data[i].begin(), std::min(M, m), next[i].begin());
+			}
+			Data.swap(next);
 			M = m;
 			N = n;
-			Data.resize(n);			// 幅をN列に変更
-			for(auto& column : Data){
-				column.resize(m);	// 高さをM行に変更
-			}
+			Mindex = Nindex = 0;
 		}
 
 		//! @brief 行列要素の各メモリアドレスを表示する関数
