@@ -1,0 +1,29 @@
+ARCS OFFLINE CALCULATION MODE
+[0x7ffe62ae3b40] x
+[0x7ffe62ae3b60] W
+[0x7ffe62ae3b80] V
+[0x7ffe62ae3ba0] b
+[0x7ffe62ae3bc0] y
+<ADSM - Auto Differential Stack Memory>
+    0: 0x7ffe62ae3b60 * 0x7ffe62ae3b40 -> [0x7ffe62ae3cd8] 0x7ffe62af3ca8
+    1: 0x7ffe62af3ca8 + 0x7ffe62ae3ba0 -> [0x7ffe62ae3d18] 0x7ffe62af3cc8
+    2: 0x7ffe62af3cc8 ReLU (nil) -> [0x7ffe62ae3d58] 0x7ffe62af3ce8
+    3: 0x7ffe62af3ce8 + 0x7ffe62ae3b40 -> [0x7ffe62ae3d98] 0x7ffe62ae3bc0
+<TOSM - Temporary Object Stack Memory>
+    0: [0x7ffe62af3ca8]
+    1: [0x7ffe62af3cc8]
+    2: [0x7ffe62af3ce8]
+<Backward Calculation>
+    3: 0x7ffe62ae3bc0 -(+)-> 0x7ffe62af3ce8, 0x7ffe62ae3b40 
+    2: 0x7ffe62af3ce8 -(ReLU)-> 0x7ffe62af3cc8, (nil) 
+    1: 0x7ffe62af3cc8 -(+)-> 0x7ffe62af3ca8, 0x7ffe62ae3ba0 
+    0: 0x7ffe62af3ca8 -(*)-> 0x7ffe62ae3b60, 0x7ffe62ae3b40 
+x: val = 3, grad = 77
+W: val = 10, grad = 21
+V: val = 5, grad = 0
+b: val = 1.1, grad = 7
+y: val = 34.1, grad = 7
+<TOSM Edge Variables>
+    0: val = 30, grad = 7
+    1: val = 31.1, grad = 7
+    2: val = 31.1, grad = 7

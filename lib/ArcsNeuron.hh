@@ -15,9 +15,6 @@
 #include <cassert>
 #include <array>
 #include <functional>
-#include <any>
-#include <typeinfo>
-#include <tuple>
 
 // ARCS組込み用マクロ
 #ifdef ARCS_IN
@@ -58,33 +55,30 @@ namespace ArcsNeuron {
 	};
 	
 	//! @brief 自動微分スタックデータ定義
+	//! @tparam	T	深層学習データ型
+	template <typename T = double>
 	struct AutoDiffData {
-		AutoDiffOperator OperatorType;	//!< 演算の種類
-		std::function<void(const std::any, const std::any, std::any)> ForwardOperator;	//!< 順方向用演算への関数オブジェクト
-		std::function<void(const std::any, std::any, std::any)> BackOperator;			//!< 逆方向用演算への関数オブジェクト
-		uintptr_t u1addr;	//!< 入力エッジ変数1への生ポインタアドレス
-		uintptr_t u2addr;	//!< 入力エッジ変数2への生ポインタアドレス
-		uintptr_t yaddr;	//!< 出力エッジ変数への生ポインタアドレス
-		std::any u1;		//!< 入力エッジ変数1への生ポインタ (ArcsNeu<T>*が格納されることを想定)
-		std::any u2;		//!< 入力エッジ変数2への生ポインタ (ArcsNeu<T>*が格納されることを想定)
-		std::any y;			//!< 出力エッジ変数への生ポインタ  (ArcsNeu<T>*が格納されることを想定)
+		AutoDiffOperator ForwardOperator;	//!< 順方向演算の種類
+		std::function<void(const ArcsNeu<T>*, ArcsNeu<T>*, ArcsNeu<T>*)> BackOperator;	//!< 逆方向用演算への関数オブジェクト
+		ArcsNeu<T>* u1;	//!< 入力エッジ変数1への生ポインタ
+		ArcsNeu<T>* u2;	//!< 入力エッジ変数2への生ポインタ
+		ArcsNeu<T>* y;	//!< 出力エッジ変数への生ポインタ
 	};
 }
 
-//! @brief Arcs自動微分クラス（自動微分スタックメモリ, 勾配テープ）
-class ArcsAutoDiff {
+//! @brief 自動微分スタックメモリ(勾配テープ)
+//! @tparam	T	深層学習データ型
+template <typename T = double>
+class ArcsNeuStack {
 	public:
 		//! @brief コンストラクタ
-		ArcsAutoDiff() noexcept
+		constexpr ArcsNeuStack() noexcept
 			: Stack({}), StackCounter(0), TempObjStack({}), TempObjStackCounter(0)
 		{
 			// 自動微分スタックの初期化
 			for(size_t i = 0; i < MAX_OPERATION; ++i){
-				Stack.at(i).OperatorType = ArcsNeuron::AutoDiffOperator::ANE_NONE;
+				Stack.at(i).ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_NONE;
 				Stack.at(i).BackOperator = nullptr;
-				Stack.at(i).u1addr = 0;
-				Stack.at(i).u2addr = 0;
-				Stack.at(i).yaddr  = 0;
 				Stack.at(i).u1 = nullptr;
 				Stack.at(i).u2 = nullptr;
 				Stack.at(i).y  = nullptr;
@@ -92,13 +86,13 @@ class ArcsAutoDiff {
 
 			// 一時オブジェクトスタックの初期化
 			for(size_t i = 0; i < MAX_TEMPOBJ; ++i){
-				//TempObjStack.at(i).SetAutoDiffStack(this);
+				TempObjStack.at(i).SetAutoDiffStack(this);
 			}
 		}
 
 		//! @brief ムーブコンストラクタ
 		//! @param[in]	r	演算子右側
-		ArcsAutoDiff(ArcsAutoDiff&& r) noexcept
+		constexpr ArcsNeuStack(ArcsNeuStack&& r) noexcept
 			: Stack({}), StackCounter(0), TempObjStack({}), TempObjStackCounter(0)
 		{
 			
@@ -106,59 +100,46 @@ class ArcsAutoDiff {
 
 		//! @brief ムーブ代入演算子
 		//! @param[in]	r	演算子右側
-		ArcsAutoDiff& operator=(ArcsAutoDiff&& r) noexcept {
+		constexpr ArcsNeuStack& operator=(ArcsNeuStack&& r) noexcept {
 			return *this;
 		}
 		
 		//! @brief デストラクタ
-		~ArcsAutoDiff() noexcept {
+		~ArcsNeuStack() noexcept {
 			
 		}
 		
 		//! @brief 自動微分スタックに演算履歴データを積む関数
 		//!	@param[in]	ad	自動微分データ
 		//! @return	自動微分スタック内の出力エッジ変数への生ポインタのアドレス
-		void Push(const ArcsNeuron::AutoDiffData& ad){
+		constexpr ArcsNeu<T>** Push(const ArcsNeuron::AutoDiffData<T>& ad){
 			Stack.at(StackCounter) = ad;
 			StackCounter++;
+			return &(Stack.at(StackCounter - 1).y);
 		}
 
-		//! @brief 出力エッジ変数のアドレスを得る関数
-		std::tuple<std::any*, uintptr_t*> GetYaddress(void){
-			return { &( Stack.at(StackCounter - 1).y ), &( Stack.at(StackCounter - 1).yaddr )};
-		}
-
-		//! @brief 一時オブジェクトスタックに永続化したオブジェクト変数を積む関数
-		//!	@param[in]	tempobj	一時オブジェクトの実体
-		//! @return	一時オブジェクトスタック内の変数への生ポインタのアドレス
-		//std::any* Persistent(const std::any tempobj){
-		template <typename T>
-		std::any* Persistent(const T tempobj){
+		//! @brief 一時オブジェクトスタックに永続化したオブジェクトエッジ変数を積む関数
+		//!	@param[in]	tempobj	一時オブジェクト
+		//! @return	一時オブジェクトスタック内のエッジ変数への生ポインタのアドレス
+		constexpr ArcsNeu<T>* Persistent(ArcsNeu<T> tempobj){
 			TempObjStack.at(TempObjStackCounter) = tempobj;	// コピーして一時オブジェクトエッジ変数を永続化
 			TempObjStackCounter++;
 			return &(TempObjStack.at(TempObjStackCounter - 1));
 		}
 
-		//! @brief 自動微分スタックに積まれた演算履歴を順に辿って値を更新する関数
-		void UpdateForward(void){
-			for(size_t i = 0; i < StackCounter; ++i){
-				Stack.at(i).ForwardOperator(Stack.at(i).u1, Stack.at(i).u2, Stack.at(i).y);
-			}
-		}
-
-		//! @brief 自動微分スタックに積まれた演算履歴を逆に辿って勾配を更新する関数
-		void UpdateBackward(void){
+		//! @brief 自動微分スタックに積まれた演算履歴を逆に辿って勾配を計算する関数
+		constexpr void UpdateGradient(void){
 			for(ssize_t i = StackCounter - 1; 0 <= i; --i){
 				Stack.at(i).BackOperator(Stack.at(i).y, Stack.at(i).u1, Stack.at(i).u2);
 			}
 		}
 
 		//! @brief 自動微分スタックに積まれたエッジ変数の勾配をクリアする関数
-		void ClearGradient(void){
+		constexpr void ClearGradient(void){
 			for(ssize_t i = StackCounter - 1; 0 <= i; --i){
-				//Stack.at(i).y->ClearGradient();
-				//Stack.at(i).u1->ClearGradient();
-				//if(Stack.at(i).u2 != nullptr) Stack.at(i).u2->ClearGradient();	// 活性化関数の場合は nullptr なので回避
+				Stack.at(i).y->ClearGradient();
+				Stack.at(i).u1->ClearGradient();
+				if(Stack.at(i).u2 != nullptr) Stack.at(i).u2->ClearGradient();	// 活性化関数の場合は nullptr なので回避
 			}
 		}
 
@@ -166,12 +147,7 @@ class ArcsAutoDiff {
 		void DispStack(void) const{
 			printf("<ADSM - Auto Differential Stack Memory>\n");
 			for(size_t i = 0; i < StackCounter; ++i){
-				printf("%5zu: 0x%lx %s 0x%lx -> [%p] 0x%lx\n", i,
-					// 入力u1のアドレス,  演算の名前,                , 入力u2のアドレス
-					 Stack.at(i).u1addr, GetOperatorName(i).c_str(), Stack.at(i).u2addr,
-					// 出力yへのポインタを格納しているアドレス, 出力yのアドレス
-					 &(Stack.at(i).y), Stack.at(i).yaddr
-				);
+				printf("%5zu: %p %s %p -> [%p] %p\n", i, Stack.at(i).u1, GetOperatorName(i).c_str(), Stack.at(i).u2, &(Stack.at(i).y), Stack.at(i).y);
 			}
 		}
 
@@ -188,22 +164,22 @@ class ArcsAutoDiff {
 			printf("<TOSM Edge Variables>\n");
 			for(size_t i = 0; i < TempObjStackCounter; ++i){
 				printf("%5zu", i);
-				//TempObjStack.at(i).Disp();
+				TempObjStack.at(i).Disp();
 			}
 		}
 
 		//! @brief 逆方向計算の過程を表示する関数
-		void DispBackward(void){
-			printf("<Backward Flow>\n");
+		constexpr void DispBackwardCalc(void){
+			printf("<Backward Calculation>\n");
 			for(ssize_t i = StackCounter - 1; 0 <= i; --i){
-				printf("%5zu: 0x%lx -(%s)-> 0x%lx, 0x%lx \n", i, Stack.at(i).yaddr, GetOperatorName(i).c_str(), Stack.at(i).u1addr, Stack.at(i).u2addr);
+				printf("%5zu: %p -(%s)-> %p, %p \n", i, Stack.at(i).y, GetOperatorName(i).c_str(), Stack.at(i).u1, Stack.at(i).u2);
 			}
 		}
 
 		//! @brief 演算の文字列での名前を得る関数
 		//! @return	演算名
 		std::string GetOperatorName(const size_t Index) const{
-			switch(Stack.at(Index).OperatorType){
+			switch(Stack.at(Index).ForwardOperator){
 			case ArcsNeuron::AutoDiffOperator::ANE_NONE:
 				return "N/A";	// 該当演算なし
 				break;
@@ -223,13 +199,13 @@ class ArcsAutoDiff {
 		}
 
 	private:
-		ArcsAutoDiff(const ArcsAutoDiff&) = delete;					//!< コピーコンストラクタ使用禁止
-		const ArcsAutoDiff& operator=(const ArcsAutoDiff&) = delete;//!< コピー代入演算子使用禁止
-		static constexpr size_t MAX_OPERATION = 1024;				//!< 実行する演算子の最大数
-		static constexpr size_t MAX_TEMPOBJ = 1024;					//!< 生成される出力エッジ変数用一時オブジェクトの最大数
-		std::array<ArcsNeuron::AutoDiffData, MAX_OPERATION> Stack;	//!< 自動微分スタックメモリ(ADSM)
+		ArcsNeuStack(const ArcsNeuStack&) = delete;						//!< コピーコンストラクタ使用禁止
+		const ArcsNeuStack& operator=(const ArcsNeuStack&) = delete;	//!< コピー代入演算子使用禁止
+		static constexpr size_t MAX_OPERATION = 1024;					//!< 実行する演算子の最大数
+		static constexpr size_t MAX_TEMPOBJ = 1024;						//!< 生成される出力エッジ変数用一時オブジェクトの最大数
+		std::array<ArcsNeuron::AutoDiffData<T>, MAX_OPERATION> Stack;	//!< 自動微分スタックメモリ(ADSM)
 		size_t StackCounter;		//!< 自動微分スタックカウンタ
-		std::array<std::any, MAX_TEMPOBJ> TempObjStack;				//!< 一時オブジェクトスタックメモリ(TOSM)
+		std::array<ArcsNeu<T>, MAX_TEMPOBJ> TempObjStack;				//!< 一時オブジェクトスタックメモリ(TOSM)
 		size_t TempObjStackCounter;	//!< 一時オブジェクトスタックカウンタ
 };
 
@@ -238,23 +214,17 @@ class ArcsAutoDiff {
 template <typename T = double>
 class ArcsNeu {
 	public:
-		std::string name;	//!< 変数名
-		T value;	//!< エッジ変数の値
-		T grad;		//!< エッジ変数の勾配値
 	
 		//! @brief 空コンストラクタ
-		/*
 		constexpr ArcsNeu(void) noexcept
-			: value(0), grad(0), AutoDiffStack(nullptr), YaddrInStack(nullptr), YaddrInStack2(nullptr), YaddrvalInStack(0)
+			: AutoDiffStack(nullptr), YaddrInStack(nullptr), value(0), grad(0)
 		{
 			// 初期化以外の処理は無し
 		}
-		*/
 
 		//! @brief コンストラクタ
-		//! @param[in]	VarName	変数名(省略可)
-		constexpr ArcsNeu(ArcsAutoDiff& AutoDiff, const std::string VarName = "")
-			: name(VarName), value(0), grad(0), AutoDiffStack(AutoDiff), YaddrInStack(nullptr), YaddrInStack2(nullptr), YaddrvalInStack(nullptr)
+		constexpr ArcsNeu(ArcsNeuStack<T>* AutoDiff) noexcept
+			: AutoDiffStack(AutoDiff), YaddrInStack(nullptr), value(0), grad(0)
 		{
 			// 初期化以外の処理は無し
 		}
@@ -262,7 +232,7 @@ class ArcsNeu {
 		//! @brief コピーコンストラクタ
 		//! @param[in]	right	演算子の右側
 		constexpr ArcsNeu(const ArcsNeu<T>& right) noexcept
-			: name(right.name), value(right.value), grad(right.grad), AutoDiffStack(right.AutoDiffStack), YaddrInStack(right.YaddrInStack), YaddrInStack2(right.YaddrInStack2), YaddrvalInStack(right.YaddrvalInStack)
+			: AutoDiffStack(right.AutoDiffStack), YaddrInStack(right.YaddrInStack), value(right.value), grad(right.grad)
 		{
 			// メンバを取り込む以外の処理は無し
 		}
@@ -270,143 +240,98 @@ class ArcsNeu {
 		//! @brief ムーブコンストラクタ
 		//! @param[in]	right	演算子の右側
 		constexpr ArcsNeu(ArcsNeu<T>&& right) noexcept
-			: name(right.name), value(right.value), grad(right.grad), AutoDiffStack(right.AutoDiffStack), YaddrInStack(right.YaddrInStack), YaddrInStack2(right.YaddrInStack2), YaddrvalInStack(right.YaddrvalInStack)
+			: AutoDiffStack(right.AutoDiffStack), YaddrInStack(right.YaddrInStack), value(right.value), grad(right.grad)
 		{
 			// メンバを取り込む以外の処理は無し
-			YaddrInStack2 = nullptr;
-			YaddrvalInStack = nullptr;
 		}
 
 		//! @brief デストラクタ
-		~ArcsNeu(){
+		~ArcsNeu() noexcept {
 			// 特に処理は無し
 		}
 		
 		//! @brief ムーブ代入演算子(左辺値＝右辺値が入力された場合)
-		//! @tparam		R		演算子の右側のデータ型	
 		//! @param[in]	right	演算子の右側の一時オブジェクト
-		template<typename R>
-		constexpr ArcsNeu<T>& operator=(ArcsNeu<R>&& right) noexcept {
-			//printf("左辺値＝右辺値\n");
-			//static_assert(std::is_same_v<T, R>, "ArcsNeu: Type Error.");
-
-			// メンバを取り込む
-			value = static_cast<T>(right.value);
-			grad  = static_cast<T>(right.grad);
-			
-			// 出力エッジ変数は左辺値なので一時オブジェクトの永続化は不要
-			*(right.YaddrInStack2) = this;	// 出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
-			*(right.YaddrvalInStack) = reinterpret_cast<uintptr_t>(this);
-			//printf("YaddrInStack    = [%p]\n", right.YaddrInStack2);
-			//printf("YaddrvalInStack = [%p]\n", right.YaddrvalInStack);
-
-			return (*this);
-		}
-		
-		//! @brief コピー代入演算子(左/右辺値＝左/右辺値が入力された場合)
-		//! @param[in]	right	演算子の右側
-		//! @return 結果
-		constexpr ArcsNeu<T>& operator=(const ArcsNeu<T>& right) noexcept {
+		constexpr ArcsNeu& operator=(ArcsNeu<T>&& right) noexcept {
 			// メンバを取り込む
 			value = right.value;
 			grad  = right.grad;
-			YaddrInStack2 = right.YaddrInStack2;
-			YaddrvalInStack = right.YaddrvalInStack;
+			
+			// 出力エッジ変数は左辺値なので一時オブジェクトの永続化は不要
+			*(right.YaddrInStack) = this;	// 出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			//printf("YaddrInStack = [%p]\n", right.YaddrInStack);
+
+			//printf("ムーブ代入演算子\n");
+			return (*this);
+		}
+		
+		//! @brief 代入演算子(左/右辺値＝左/右辺値が入力された場合)
+		//! @param[in]	right	演算子の右側
+		//! @return 結果
+		constexpr ArcsNeu<T>& operator=(ArcsNeu<T>& right) noexcept {	
+			// メンバを取り込む
+			value = right.value;
+			grad  = right.grad;
 			
 			//printf("左辺値 = 左辺値 or 右辺値 = 右辺値\n");
+
 			return (*this);
 		}
 		
 		//! @brief 代入演算子(定数値の場合)
-		//! @tparam		R		演算子の右側のデータ型	
 		//! @param[in]	right	演算子の右側
 		//! @return 結果
-		template<typename R>
-		constexpr ArcsNeu<T>& operator=(const R& right) noexcept {	
+		constexpr ArcsNeu<T>& operator=(const T& right) noexcept {	
 			// メンバに定数値を取り込む
-			value = static_cast<T>(right);
-			grad  = static_cast<T>(0);
+			value = right;
+			grad  = 0;
 			return (*this);
 		}
 		
 		//! @brief 加算演算子(左辺値＋左辺値が入力された場合)
-		//! @tparam		R		演算子の右側のデータ型	
 		//! @param[in]	right	演算子の右側(左辺値)
 		//! @return 結果
-		template<typename R>
-		constexpr auto operator+(ArcsNeu<R>& right) & {
-			// 出力の計算
-			auto outval = value + right.value;				// 出力のデータ型を確定させる（計算結果自体は破棄）
-			ArcsNeu<decltype(outval)> ret(AutoDiffStack);	// 出力変数オブジェクト
+		constexpr ArcsNeu<T> operator+(ArcsNeu<T>& right) & {
+			ArcsNeu<T> ret(AutoDiffStack);
+			ret.value = value + right.value;
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				.OperatorType    = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
-				.ForwardOperator = forward_add<R, decltype(outval)>,		// 順方向演算の関数オブジェクトを指定
-				.BackOperator    = backward_add<R, decltype(outval)>,		// 逆方向演算の関数オブジェクトを指定
-				.u1addr = reinterpret_cast<uintptr_t>(this),	// 演算子の左側変数のアドレス値を格納
-				.u2addr = reinterpret_cast<uintptr_t>(&right),	// 演算子の右側変数のアドレス値を格納
-				.yaddr  = 0,									// 演算子の出力変数のアドレス値は未確定
-				.u1 = this,								// 演算子の左側変数へのポインタを格納
-				.u2 = &right,							// 演算子の右側変数へのポインタを格納
-				.y  = static_cast<ArcsNeu<T>*>(nullptr) // 一時的にArcsNeu型ポインタのヌルポを入れて、std::anyの型を確定させておく
-				//                        ↑ decltype(outval)？
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
+				.BackOperator = backward_add,	// 逆方向用演算子への関数オブジェクトを指定
+				.u1 = this,						// 演算子の左側エッジ変数のアドレスを格納
+				.u2 = &right					// 演算子の右側エッジ変数のアドレスを格納
 			};
-			AutoDiffStack.Push(ADret);	// 演算履歴を格納
-
-			// 一時オブジェクトへの対応
-			std::tie(ret.YaddrInStack2, ret.YaddrvalInStack) = AutoDiffStack.GetYaddress();
-			// ↑ 演算出力が一時オブジェクトとなり、出力変数への生ポインタが未確定なので、
-			// 　自動微分スタック内の出力変数への生ポインタのアドレスを一時的に格納
-			printf("(lvalue)+(lvalue): Yaddr = %p, Yaddrval = %p\n", ret.YaddrInStack2, ret.YaddrvalInStack);
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
+			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
+			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
+			//printf("Yaddr = %p\n", ret.YaddrInStack);
 
 			return ret;
 		}
 
 		//! @brief 加算演算子(左辺値＋右辺値が入力された場合)
-		//! @tparam		R		演算子の右側のデータ型	
 		//! @param[in]	right	演算子の右側の一時オブジェクト
 		//! @return 結果
-		template <typename R>
-		constexpr auto operator+(ArcsNeu<R>&& right) & {
-			printf("左辺値＋右辺値\n");
-			// 出力の計算
-			auto outval = value + right.value;				// 出力のデータ型を確定させる（計算結果自体は破棄）
-			ArcsNeu<decltype(outval)> ret(AutoDiffStack);	// 出力変数オブジェクト
+		constexpr ArcsNeu<T> operator+(ArcsNeu<T>&& right) & {
+			ArcsNeu<T> ret(AutoDiffStack);
+			ret.value = value + right.value;
 			
-			// 一時オブジェクトの永続化処理
-			//*(right.YaddrInStack2)
-			std::any* b = AutoDiffStack.Persistent(right);	// 右側変数が永続化してアドレスが確定したので、自動微分スタックに格納
-			//uintptr_t a = reinterpret_cast<uintptr_t>( std::any_cast<ArcsNeu<R>>(*b) );	// ArcsNeuポインタじゃない！！！
-			uintptr_t a = reinterpret_cast<uintptr_t>( b );
-			printf("a = %lx\n", a);
-			
-			//*(right.YaddrvalInStack) = reinterpret_cast<uintptr_t>(
-				//ArcsNeu<R> a = std::any_cast<ArcsNeu<R>>(*(right.YaddrInStack2));
-			//);
-			printf("YaddrInStack = [%p]\n", right.YaddrInStack2);
+			// 一時オブジェクトの永続化
+			*(right.YaddrInStack) = AutoDiffStack->Persistent(right);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			//printf("YaddrInStack = [%p]\n", right.YaddrInStack);
 
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				.OperatorType    = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
-				.ForwardOperator = forward_add<R, decltype(outval)>,		// 順方向演算の関数オブジェクトを指定
-				.BackOperator    = backward_add<R, decltype(outval)>,		// 逆方向演算の関数オブジェクトを指定
-				.u1addr = reinterpret_cast<uintptr_t>(this),	// 演算子の左側変数のアドレス値を格納
-				.u2addr = reinterpret_cast<uintptr_t>(&right),	// 演算子の右側変数のアドレス値を格納
-				//.u2addr = reinterpret_cast<uintptr_t>(*(right.YaddrInStack2)),	// 演算子の右側変数のアドレス値を格納
-				.yaddr  = 0,									// 演算子の出力変数のアドレス値は未確定
-				.u1 = this,								// 演算子の左側変数へのポインタを格納
-				.u2 = &right,							// 演算子の右側変数へのポインタを格納
-				//.u2 = std::any_cast<ArcsNeu<R>*>( *(right.YaddrInStack2) ),			// 演算子の右側変数へのポインタを格納
-				.y  = static_cast<ArcsNeu<T>*>(nullptr) // 一時的にArcsNeu型ポインタのヌルポを入れて、std::anyの型を確定させておく
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
+				.BackOperator = backward_add,	// 逆方向用演算子への関数オブジェクトを指定
+				.u1 = this,						// 演算子の左側エッジ変数のアドレスを格納
+				.u2 = *(right.YaddrInStack)		// 永続化後の演算子の右側エッジ変数のアドレスを格納
 			};
-			AutoDiffStack.Push(ADret);	// 演算履歴を格納
-
-			// 一時オブジェクトへの対応
-			std::tie(ret.YaddrInStack2, ret.YaddrvalInStack) = AutoDiffStack.GetYaddress();
-			// ↑ 演算出力が一時オブジェクトとなり、出力変数への生ポインタが未確定なので、
-			// 　自動微分スタック内の出力変数への生ポインタのアドレスを一時的に格納
-			printf("(lvalue)+(rvalue): Yaddr = %p, Yaddrval = %p\n", ret.YaddrInStack2, ret.YaddrvalInStack);
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
+			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
+			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
+			//printf("Yaddr = %p\n", ret.YaddrInStack);
 			
 			return ret;
 		}
@@ -419,17 +344,17 @@ class ArcsNeu {
 			ret.value = value + right.value;
 
 			// 一時オブジェクトの永続化
-			*(YaddrInStack) = AutoDiffStack.Persistent(*this);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(YaddrInStack) = AutoDiffStack->Persistent(*this);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("YaddrInStack = [%p]\n", YaddrInStack);
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
 				.BackOperator = backward_add,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = *(YaddrInStack),			// 永続化後の演算子の左側エッジ変数のアドレスを格納
 				.u2 = &right					// 演算子の右側エッジ変数のアドレスを格納
 			};
-			ret.YaddrInStack = AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -445,19 +370,19 @@ class ArcsNeu {
 			ret.value = value + right.value;
 
 			// 一時オブジェクトの永続化
-			*(YaddrInStack) = AutoDiffStack.Persistent(*this);			// 前の左出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
-			*(right.YaddrInStack) = AutoDiffStack.Persistent(right);	// 前の右出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(YaddrInStack) = AutoDiffStack->Persistent(*this);			// 前の左出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(right.YaddrInStack) = AutoDiffStack->Persistent(right);	// 前の右出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("L YaddrInStack = [%p]\n", YaddrInStack);
 			//printf("R YaddrInStack = [%p]\n", right.YaddrInStack);
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_ADD,	// 加算を指定
 				.BackOperator = backward_add,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = *(YaddrInStack),			// 永続化後の演算子の左側エッジ変数のアドレスを格納
 				.u2 = *(right.YaddrInStack)		// 永続化後の演算子の右側エッジ変数のアドレスを格納
 			};
-			ret.YaddrInStack = AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -466,34 +391,23 @@ class ArcsNeu {
 		}
 		
 		//! @brief 乗算演算子(左辺値＊左辺値が入力された場合)
-		//! @tparam		R		演算子の右側のデータ型	
 		//! @param[in]	right	演算子の右側(左辺値)
 		//! @return 結果
-		template<typename R>
-		constexpr auto operator*(ArcsNeu<R>& right) & {
-			// 出力の計算
-			auto outval = value*right.value;				// 出力のデータ型を確定させる（計算結果自体は破棄）
-			ArcsNeu<decltype(outval)> ret(AutoDiffStack);	// 出力変数オブジェクト
+		constexpr ArcsNeu<T> operator*(ArcsNeu<T>& right) & {
+			ArcsNeu<T> ret(AutoDiffStack);
+			ret.value = value*right.value;
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				.OperatorType    = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
-				.ForwardOperator = forward_mult<R, decltype(outval)>,		// 順方向演算の関数オブジェクトを指定
-				.BackOperator    = backward_mult<R, decltype(outval)>,		// 逆方向演算の関数オブジェクトを指定
-				.u1addr = reinterpret_cast<uintptr_t>(this),	// 演算子の左側変数のアドレス値を格納
-				.u2addr = reinterpret_cast<uintptr_t>(&right),	// 演算子の右側変数のアドレス値を格納
-				.yaddr  = 0,									// 演算子の出力変数のアドレス値は未確定
-				.u1 = this,								// 演算子の左側変数へのポインタを格納
-				.u2 = &right,							// 演算子の右側変数へのポインタを格納
-				.y  = static_cast<ArcsNeu<T>*>(nullptr) // 一時的にArcsNeu型ポインタのヌルポを入れて、std::anyの型を確定させておく
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
+				.BackOperator = backward_mult,	// 逆方向用演算子への関数オブジェクトを指定
+				.u1 = this,				// 演算子の左側エッジ変数のアドレスを格納
+				.u2 = &right			// 演算子の右側エッジ変数のアドレスを格納
 			};
-			AutoDiffStack.Push(ADret);	// 演算履歴を格納
-
-			// 一時オブジェクトへの対応
-			std::tie(ret.YaddrInStack2, ret.YaddrvalInStack) = AutoDiffStack.GetYaddress();
-			// ↑ 演算出力が一時オブジェクトとなり、出力変数への生ポインタが未確定なので、
-			// 　自動微分スタック内の出力変数への生ポインタのアドレスを一時的に格納
-			printf("(lvalue)*(lvalue): Yaddr = %p, Yaddrval = %p\n", ret.YaddrInStack2, ret.YaddrvalInStack);
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
+			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
+			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
+			//printf("Yaddr = %p\n", ret.YaddrInStack);
 
 			return ret;
 		}
@@ -506,17 +420,17 @@ class ArcsNeu {
 			ret.value = value*right.value;
 			
 			// 一時オブジェクトの永続化
-			*(right.YaddrInStack) = AutoDiffStack.Persistent(right);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(right.YaddrInStack) = AutoDiffStack->Persistent(right);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("YaddrInStack = [%p]\n", right.YaddrInStack);
 
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
 				.BackOperator = backward_mult,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = this,						// 演算子の左側エッジ変数のアドレスを格納
 				.u2 = *(right.YaddrInStack)		// 永続化後の演算子の右側エッジ変数のアドレスを格納
 			};
-			ret.YaddrInStack = AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -532,17 +446,17 @@ class ArcsNeu {
 			ret.value = value*right.value;
 
 			// 一時オブジェクトの永続化
-			*(YaddrInStack) = AutoDiffStack.Persistent(*this);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(YaddrInStack) = AutoDiffStack->Persistent(*this);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("YaddrInStack = [%p]\n", YaddrInStack);
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
 				.BackOperator = backward_mult,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = *(YaddrInStack),			// 永続化後の演算子の左側エッジ変数のアドレスを格納
 				.u2 = &right					// 演算子の右側エッジ変数のアドレスを格納
 			};
-			ret.YaddrInStack = AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -558,19 +472,19 @@ class ArcsNeu {
 			ret.value = value*right.value;
 
 			// 一時オブジェクトの永続化
-			*(YaddrInStack) = AutoDiffStack.Persistent(*this);			// 前の左出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
-			*(right.YaddrInStack) = AutoDiffStack.Persistent(right);	// 前の右出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(YaddrInStack) = AutoDiffStack->Persistent(*this);			// 前の左出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(right.YaddrInStack) = AutoDiffStack->Persistent(right);	// 前の右出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("L YaddrInStack = [%p]\n", YaddrInStack);
 			//printf("R YaddrInStack = [%p]\n", right.YaddrInStack);
 			
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_MULT,	// 乗算を指定
 				.BackOperator = backward_mult,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = *(YaddrInStack),			// 永続化後の演算子の左側エッジ変数のアドレスを格納
 				.u2 = *(right.YaddrInStack)		// 永続化後の演算子の右側エッジ変数のアドレスを格納
 			};
-			ret.YaddrInStack = AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -586,13 +500,13 @@ class ArcsNeu {
 			ret.value = std::max(static_cast<T>(0), input.value);
 
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_RELU,	// ReLUを指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_RELU,	// ReLUを指定
 				.BackOperator = backward_relu,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = &input,					// 活性化関数引数のエッジ変数のアドレスを格納
 				.u2 = nullptr					// 未使用
 			};
-			ret.YaddrInStack = ret.AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = ret.AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -608,17 +522,17 @@ class ArcsNeu {
 			ret.value = std::max(static_cast<T>(0), input.value);
 			
 			// 一時オブジェクトの永続化
-			*(input.YaddrInStack) = input.AutoDiffStack.Persistent(input);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
+			*(input.YaddrInStack) = input.AutoDiffStack->Persistent(input);	// 前の出力エッジ変数のアドレスが確定したので、自動微分スタックに格納
 			//printf("YaddrInStack = [%p]\n", input.YaddrInStack);
 
 			// 自動微分スタック
-			ArcsNeuron::AutoDiffData ADret = {
-				//.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_RELU,	// ReLUを指定
+			ArcsNeuron::AutoDiffData<T> ADret = {
+				.ForwardOperator = ArcsNeuron::AutoDiffOperator::ANE_RELU,	// ReLUを指定
 				.BackOperator = backward_relu,	// 逆方向用演算子への関数オブジェクトを指定
 				.u1 = *(input.YaddrInStack),	// 永続化後の活性化関数引数のエッジ変数のアドレスを格納
 				.u2 = nullptr					// 未使用
 			};
-			ret.YaddrInStack = ret.AutoDiffStack.Push(ADret);	// 演算履歴を格納
+			ret.YaddrInStack = ret.AutoDiffStack->Push(ADret);	// 演算履歴を格納
 			// ↑ 演算出力が一時オブジェクトとなり、出力エッジ変数への生ポインタが未確定なので、
 			// 　自動微分スタック内の出力エッジ変数への生ポインタのアドレスを一時的に格納
 			//printf("Yaddr = %p\n", ret.YaddrInStack);
@@ -627,11 +541,9 @@ class ArcsNeu {
 		}
 
 		//! @brief 自動微分スタック(勾配テープ)への生ポインタを設定する関数
-		/*
-		constexpr void SetAutoDiffStack(ArcsAutoDiff* const ADStack){
+		constexpr void SetAutoDiffStack(ArcsNeuStack<T>* const ADStack){
 			AutoDiffStack = ADStack;
 		}
-		*/
 
 		//! @brief 勾配値を設定する関数
 		//! @param[in]	GradVal	勾配値
@@ -645,62 +557,39 @@ class ArcsNeu {
 		}
 
 		//! @brief エッジ変数値を表示する関数
-		constexpr void Disp(void) const{
+		//! @param[in]	VarName	変数名(省略可)
+		constexpr void Disp(const std::string& VarName = "") const{
 			// データ型によって表示方法を変える
 			if constexpr(ArcsNeuron::IsIntFloat<T>){
-				printf("%s: val = %g, grad = %g\n", name.c_str(), (double)value, (double)grad);
+				printf("%s: val = %g, grad = %g\n", VarName.c_str(), value, grad);
 			}
 		}
 
-		//! @brief エッジ変数のメモリアドレスとデータ型を表示する関数
-		constexpr void DispAddress(void) const{
-			printf("%s: %p <%s>\n", name.c_str(), this, typeid(value).name());		
+		//! @brief エッジ変数のメモリアドレスを表示する関数
+		//! @param[in]	VarName	変数名(省略可)
+		constexpr void DispAddress(const std::string& VarName = "") const{
+			printf("[%p] %s\n", this, VarName.c_str());		
 		}
 		
-		//! @brief std::any型からArcsNeu<T>型のポインタ(void*)を取得する関数
-		//!        （std::any → ArcsNeu<T>*アドレス変換関数オブジェクト用）
-		static constexpr void* conv_to_ptr(const std::any x){
-			//(*std::any_cast<ArcsNeu<T>*>(x)).DispAddress();
-			//printf("%p", std::any_cast<ArcsNeu<T>*>(x));
-			//printf("<%p>", static_cast<void*>( std::any_cast<ArcsNeu<T>*>(x) ) );
-			return static_cast<void*>( std::any_cast<ArcsNeu<T>*>(x) );
-		}
+	private:
+		ArcsNeuStack<T>* AutoDiffStack;	//! 自動微分スタックへの生ポインタ
+		ArcsNeu<T>** YaddrInStack;		//! 自動微分スタック内の出力変数への生ポインタのアドレス
+		T value;	//!< エッジ変数の値
+		T grad;		//!< エッジ変数の勾配値
 
-		//! @brief 加算を計算する関数
-		template<typename R, typename S>
-		static constexpr void forward_add(const std::any u1, const std::any u2, std::any y){
-			(*std::any_cast<ArcsNeu<S>*>(y)).value =
-				(*std::any_cast<ArcsNeu<T>*>(u1)).value + (*std::any_cast<ArcsNeu<R>*>(u2)).value;
-		}
-
-		//! @brief 加算の逆を計算する関数
-		template<typename R, typename S>
-		static constexpr void backward_add(const std::any y, std::any u1, std::any u2){
-			(*std::any_cast<ArcsNeu<T>*>(u1)).grad += (*std::any_cast<ArcsNeu<S>*>(y)).grad;	// 加算の勾配はそのまま流すだけ
-			(*std::any_cast<ArcsNeu<R>*>(u2)).grad += (*std::any_cast<ArcsNeu<S>*>(y)).grad;	// x + b + x 等の分岐対応のために += で既にセットされた値と加算
+		//| @brief 加算演算子の逆
+		static constexpr void backward_add(const ArcsNeu<T>* y, ArcsNeu<T>* u1, ArcsNeu<T>* u2){
+			(*u1).grad += (*y).grad;	// 加算の勾配はそのまま流すだけ
+			(*u2).grad += (*y).grad;	// x + b + x 等の分岐対応のために += で既にセットされた値と加算
 		}
 		
-		//! @brief 乗算を計算する関数
-		template<typename R, typename S>
-		static constexpr void forward_mult(const std::any u1, const std::any u2, std::any y){
-			(*std::any_cast<ArcsNeu<S>*>(y)).value =
-				(*std::any_cast<ArcsNeu<T>*>(u1)).value * (*std::any_cast<ArcsNeu<R>*>(u2)).value;
+		//| @brief 乗算演算子の逆
+		static constexpr void backward_mult(const ArcsNeu<T>* y, ArcsNeu<T>* u1, ArcsNeu<T>* u2){
+			(*u1).grad += (*y).grad * (*u2).value;	// 乗算の勾配は入れ替えて流す
+			(*u2).grad += (*y).grad * (*u1).value;	// W*x + W*b 等の分配対応のために += で既にセットされた値と加算
 		}
 
-		//! @brief 乗算の逆を計算する関数
-		template<typename R, typename S>
-		static constexpr void backward_mult(const std::any y, std::any u1, std::any u2){
-			//(*u1).grad += (*y).grad * (*u2).value;	// 乗算の勾配は入れ替えて流す
-			//(*u2).grad += (*y).grad * (*u1).value;	// W*x + W*b 等の分配対応のために += で既にセットされた値と加算
-			// 乗算の勾配は入力を入れ替えて流す
-			// W*x + W*b 等の分配対応のために += で既にセットされた値と加算
-			(*std::any_cast<ArcsNeu<T>*>(u1)).grad +=
-				(*std::any_cast<ArcsNeu<S>*>(y)).grad * (*std::any_cast<ArcsNeu<R>*>(u2)).value;
-			(*std::any_cast<ArcsNeu<R>*>(u2)).grad +=
-				(*std::any_cast<ArcsNeu<S>*>(y)).grad * (*std::any_cast<ArcsNeu<T>*>(u1)).value;
-		}
-
-		//! @brief ReLU活性化関数の逆
+		//| @brief ReLU活性化関数の逆
 		static constexpr void backward_relu(const ArcsNeu<T>* y, ArcsNeu<T>* u1, ArcsNeu<T>* u2){
 			// ReLUの勾配は正のときのみそのまま流す
 			if( 0 <= (*y).grad ){
@@ -709,13 +598,6 @@ class ArcsNeu {
 				(*u1).grad = 0;
 			}
 		}
-
-	private:
-		ArcsAutoDiff& AutoDiffStack;	//! 自動微分スタックへの参照
-		ArcsNeu<T>** YaddrInStack;		//! 自動微分スタック内の出力変数への生ポインタのアドレス (廃止)
-	public:
-		std::any* YaddrInStack2;		//! 自動微分スタック内の出力変数yへの生ポインタ
-		uintptr_t* YaddrvalInStack;		//! 自動微分スタック内の出力変数yアドレス値への生ポインタ
 };
 
 // グローバル版関数の定義 (ADL問題を承知で便利さ優先)
